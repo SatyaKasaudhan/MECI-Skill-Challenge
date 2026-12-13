@@ -8,7 +8,6 @@ import {
   Moon,
   Pause,
   Play,
-  Presentation,
   RefreshCw,
   Search,
   Sun,
@@ -198,12 +197,6 @@ export function PublicLeaderboardPage({
             >
               {t(lang, 'navVerify')}
             </button>
-            <button
-              onClick={() => onNavigate('/admin')}
-              className="hover:text-[#DC2626] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              {t(lang, 'navAdmin')}
-            </button>
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -248,12 +241,6 @@ export function PublicLeaderboardPage({
                 >
                   {t(lang, 'navVerify')}
                 </button>
-                <button
-                  onClick={() => { setMobileMenuOpen(false); onNavigate('/admin'); }}
-                  className="py-2.5 px-3 rounded-lg text-left text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/30"
-                >
-                  {t(lang, 'navAdmin')}
-                </button>
               </div>
             </motion.nav>
           )}
@@ -282,16 +269,6 @@ export function PublicLeaderboardPage({
                 </option>
               ))}
             </select>
-
-            {scopeId !== 'ALL' && (
-              <button
-                onClick={() => onNavigate(`/presenter/${encodeURIComponent(scopeId)}`)}
-                className="h-9 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Presentation className="w-3.5 h-3.5" />
-                <span>{lang === 'hi' ? 'प्रोजेक्टर स्क्रीन' : 'Projector View'}</span>
-              </button>
-            )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -932,9 +909,6 @@ export function PublicLeaderboardPage({
             </button>
             <button onClick={() => onNavigate('/verify')} className="hover:text-[#DC2626]">
               Certificate Verification
-            </button>
-            <button onClick={() => onNavigate('/admin')} className="hover:text-[#DC2626]">
-              Instructor Admin
             </button>
           </div>
         </div>

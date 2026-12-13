@@ -635,8 +635,19 @@ function importSheetRowsIntoDb(sheetName: string, rows: unknown[][]): { ok: true
     const tx = db.transaction(() => {
       for (let i = 1; i < rows.length; i++) {
         const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
-        if (c[0] && safeKeys.has(c[0])) {
-          upsert.run(c[0], c[1] ?? '');
+        const key = c[0];
+        const val = c[1] ?? '';
+        if (!key) continue;
+        const lower = key.toLowerCase();
+        if (lower === 'adminpassword' || lower === 'admin_password' || lower === 'password') {
+          if (val.length >= 4) {
+            upsert.run('adminPasswordHash', hashPasswordScrypt(val));
+            imported++;
+          }
+          continue;
+        }
+        if (safeKeys.has(key)) {
+          upsert.run(key, val);
           imported++;
         }
       }
@@ -1886,11 +1897,76 @@ function getAdminAuthConfig() {
   };
 }
 
+function timingSafeStringEqual(aStr: string, bStr: string): boolean {
+  const a = Buffer.from(aStr, 'utf8');
+  const b = Buffer.from(bStr, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+async function verifyPasswordAgainstGoogleSheets(
+  password: string,
+  overrideUrl?: string
+): Promise<{ checked: boolean; hasSheetPassword: boolean; valid: boolean; error?: string }> {
+  const { webhookUrl } = getGasWebhookConfig(overrideUrl);
+  if (!webhookUrl || !isAllowedGasWebhookUrl(webhookUrl)) {
+    return { checked: false, hasSheetPassword: false, valid: false };
+  }
+  try {
+    const res = await callGasWebhook<{
+      ok: boolean;
+      valid?: boolean;
+      hasSheetPassword?: boolean;
+    }>({ action: 'VERIFY_ADMIN_SHEET_PASSWORD', password }, { timeoutMs: 10000, overrideUrl });
+    return {
+      checked: true,
+      hasSheetPassword: Boolean(res.hasSheetPassword),
+      valid: Boolean(res.valid),
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    // Backwards compatibility with older deployed Code.gs that only has READ_SHEET
+    if (/unsupported action|unknown action/i.test(msg)) {
+      try {
+        const sheetRes = await callGasWebhook<{ ok: boolean; rows?: string[][] }>(
+          { action: 'READ_SHEET', sheetName: 'Settings' },
+          { timeoutMs: 10000, overrideUrl }
+        );
+        const rows = Array.isArray(sheetRes.rows) ? sheetRes.rows : [];
+        for (let i = 1; i < rows.length; i++) {
+          const key = String(rows[i]?.[0] || '').trim().toLowerCase();
+          if (key === 'adminpassword' || key === 'admin_password' || key === 'password') {
+            const sheetVal = String(rows[i]?.[1] || '').trim();
+            if (sheetVal) {
+              return {
+                checked: true,
+                hasSheetPassword: true,
+                valid: timingSafeStringEqual(password, sheetVal),
+              };
+            }
+          }
+        }
+        return { checked: true, hasSheetPassword: false, valid: false };
+      } catch (readErr) {
+        return {
+          checked: false,
+          hasSheetPassword: false,
+          valid: false,
+          error: readErr instanceof Error ? readErr.message : 'Unable to read Settings tab from Google Sheets.',
+        };
+      }
+    }
+    return { checked: false, hasSheetPassword: false, valid: false, error: msg };
+  }
+}
+
 app.get('/api/admin/auth/status', (_req, res) => {
   const cfg = getAdminAuthConfig();
+  const { webhookUrl } = getGasWebhookConfig();
+  const googleSheetsConnected = Boolean(webhookUrl && isAllowedGasWebhookUrl(webhookUrl));
   res.json({
-    isConfigured: cfg.isConfigured,
+    isConfigured: cfg.isConfigured || googleSheetsConnected,
     usingEnvSecret: cfg.hasEnvPassword,
+    googleSheetsConnected,
   });
 });
 
@@ -1916,18 +1992,67 @@ app.post('/api/admin/auth/setup', rateLimit('admin-setup', 8, 60_000), (req, res
   res.status(201).json({ token });
 });
 
-app.post('/api/admin/auth/login', rateLimit('admin-login', 10, 60_000), (req, res) => {
+app.post('/api/admin/auth/login', rateLimit('admin-login', 10, 60_000), async (req, res) => {
   const cfg = getAdminAuthConfig();
-  if (!cfg.isConfigured) {
-    return res.status(400).json({ error: 'Please complete first-run admin password setup first.' });
-  }
   const password = String(req.body?.password || '');
+  const suppliedGasUrl = String(req.body?.gasWebhookUrl || '').trim();
+
+  if (suppliedGasUrl && !isAllowedGasWebhookUrl(suppliedGasUrl)) {
+    return res.status(400).json({
+      error: 'Google Apps Script URL must start with https://script.google.com/ or https://script.googleusercontent.com/.',
+    });
+  }
+
+  const { webhookUrl } = getGasWebhookConfig(suppliedGasUrl || undefined);
+  const hasGas = Boolean(webhookUrl && isAllowedGasWebhookUrl(webhookUrl));
+
+  if (!cfg.isConfigured && !hasGas) {
+    return res.status(400).json({
+      error: 'Please complete first-run admin password setup or enter your Google Apps Script URL to verify from Google Sheets.',
+    });
+  }
+
+  // 1. Primary: Fetch & verify admin password directly from connected Google Sheet (Settings -> AdminPassword)
+  if (hasGas) {
+    const sheetCheck = await verifyPasswordAgainstGoogleSheets(password, suppliedGasUrl || undefined);
+    if (sheetCheck.checked && sheetCheck.hasSheetPassword) {
+      if (!sheetCheck.valid) {
+        return res.status(401).json({
+          error: 'Invalid admin password. Please enter the AdminPassword saved in your Google Sheet Settings tab.',
+        });
+      }
+      // Cache verified password hash locally & persist supplied GAS URL if newly connected
+      db.prepare('INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES (?, ?)').run(
+        'adminPasswordHash',
+        hashPasswordScrypt(password)
+      );
+      if (suppliedGasUrl) {
+        db.prepare('INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES (?, ?)').run(
+          'gasWebhookUrl',
+          suppliedGasUrl
+        );
+      }
+      const token = createSessionToken('ADMIN', 'ADMIN', '', 12);
+      logActivity('', 'ADMIN_LOGIN', 'ADMIN', 'Admin signed in via Google Sheets password');
+      return res.json({ token, authSource: 'google_sheets' });
+    }
+    if (suppliedGasUrl && sheetCheck.error) {
+      return res.status(400).json({
+        error: `Could not reach Google Sheets to verify password: ${sheetCheck.error}`,
+      });
+    }
+    if (suppliedGasUrl && sheetCheck.checked && !sheetCheck.hasSheetPassword && !cfg.isConfigured) {
+      return res.status(400).json({
+        error: 'No "AdminPassword" row was found in your Google Sheet Settings tab. Add a row with SettingKey = AdminPassword and SettingValue = your password, then try again.',
+      });
+    }
+  }
+
+  // 2. Fallback: Server env secret or locally stored scrypt hash
   let valid = false;
   if (cfg.hasEnvPassword) {
-    const a = Buffer.from(password);
-    const b = Buffer.from(cfg.envPass);
-    valid = a.length === b.length && crypto.timingSafeEqual(a, b);
-  } else {
+    valid = timingSafeStringEqual(password, cfg.envPass);
+  } else if (cfg.dbHash) {
     valid = verifyPasswordScrypt(password, cfg.dbHash);
   }
   if (!valid) {
@@ -1935,7 +2060,7 @@ app.post('/api/admin/auth/login', rateLimit('admin-login', 10, 60_000), (req, re
   }
   const token = createSessionToken('ADMIN', 'ADMIN', '', 12);
   logActivity('', 'ADMIN_LOGIN', 'ADMIN', 'Admin signed in');
-  res.json({ token });
+  res.json({ token, authSource: 'local' });
 });
 
 app.post('/api/admin/auth/logout', requireAdmin, (req, res) => {
@@ -2873,8 +2998,9 @@ app.post('/api/admin/gas/test', requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/gas/sync-all', requireAdmin, async (_req, res) => {
+app.post('/api/admin/gas/sync-all', requireAdmin, async (req, res) => {
   try {
+    const cleanAll = req.body?.cleanAll !== false;
     const sheets = buildAllSheetsSnapshot();
     const data = await callGasWebhook<{
       ok: boolean;
@@ -2882,7 +3008,7 @@ app.post('/api/admin/gas/sync-all', requireAdmin, async (_req, res) => {
       spreadsheetUrl: string;
       syncedCounts: Record<string, number>;
       syncedAt: string;
-    }>({ action: 'BATCH_SYNC', sheets }, { timeoutMs: 25000 });
+    }>({ action: 'BATCH_SYNC', cleanAll, sheets }, { timeoutMs: 25000 });
     logActivity('', 'GAS_BATCH_SYNC', 'ADMIN', JSON.stringify(data.syncedCounts || {}));
     res.json(data);
   } catch (err) {
@@ -3014,14 +3140,29 @@ app.put('/api/admin/settings', requireAdmin, (req, res) => {
     if (incoming.clearGasWebhookSecret === true) {
       upsert.run('gasWebhookSecret', '');
     }
+    const newAdminPwd = String(incoming.newAdminPassword || '').trim();
+    if (newAdminPwd.length > 0) {
+      if (newAdminPwd.length < 8) {
+        throw new Error('Admin password must be at least 8 characters.');
+      }
+      upsert.run('adminPasswordHash', hashPasswordScrypt(newAdminPwd));
+    }
   });
-  tx();
+  try {
+    tx();
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save settings.' });
+  }
   const updatedSettings = getAllSettings();
   // Mirror key non-secret settings to Google Sheets Settings tab if GAS is connected
   for (const [k, v] of Object.entries(incoming)) {
     if (allowedKeys.has(k) && !k.endsWith('DataUrl') && k !== 'gasWebhookSecret') {
       void syncUpsertToGas('Settings', 'SettingKey', k, [k, String(v ?? '')]);
     }
+  }
+  const newAdminPwd = String(incoming.newAdminPassword || '').trim();
+  if (newAdminPwd.length >= 8) {
+    void syncUpsertToGas('Settings', 'SettingKey', 'AdminPassword', ['AdminPassword', newAdminPwd]);
   }
   logActivity('', 'SETTINGS_UPDATED', 'ADMIN', 'Institute configuration updated');
   res.json({ ok: true, settings: updatedSettings });

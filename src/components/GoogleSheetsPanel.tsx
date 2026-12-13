@@ -219,16 +219,16 @@ export function GoogleSheetsPanel({
   const requestSyncPush = () => {
     if (!connectedMeta) return;
     onAskConfirm({
-      title: 'Sync All Workshop Data to Google Sheets?',
-      message: `This will update all 12 MECI tabs (${MECI_SHEET_TABS.join(', ')}) inside "${connectedMeta.title}" with the latest student registrations, quiz results, certificate logs, events, questions, and leads. Existing rows in those 12 tabs will be replaced with the current database state.`,
-      confirmLabel: 'Confirm & Sync to Google Sheets',
+      title: 'Clean Old Google Sheet Data & Sync Updated Data?',
+      message: `This will WIPE all old/demo rows across all 12 tabs (${MECI_SHEET_TABS.join(', ')}) inside "${connectedMeta.title}" and replace them with your clean, updated website data (including phone numbers +91-9260933792, +91-8081737022). Any AdminPassword row in the Settings tab will be safely preserved.`,
+      confirmLabel: 'Clean Sheet & Sync Updated Data',
       onConfirm: async () => {
         const token = getGoogleSheetsAccessToken();
         if (!token) {
           setNeedsAuth(true);
           return;
         }
-        setBusy('Syncing all 12 tabs to Google Sheets...');
+        setBusy('Cleaning old rows & syncing all 12 tabs to Google Sheets...');
         try {
           const snap = await apiRequest<{ sheets: Record<string, string[][]> }>('/api/admin/sheets/snapshot', {
             token: adminToken,
@@ -236,9 +236,9 @@ export function GoogleSheetsPanel({
           await syncSnapshotToGoogleSheet(token, connectedMeta.spreadsheetId, snap.sheets);
           const refreshed = await getSpreadsheetMetadata(token, connectedMeta.spreadsheetId);
           setConnectedMeta(refreshed);
-          onFlash(`Synced all 12 tabs to "${connectedMeta.title}" successfully!`);
+          onFlash(`Cleaned old data & synced all 12 tabs to "${connectedMeta.title}" successfully!`);
         } catch (err) {
-          onError(err instanceof Error ? err.message : 'Google Sheets sync failed.');
+          onError(err instanceof Error ? err.message : 'Google Sheets clean & sync failed.');
         } finally {
           setBusy('');
         }
@@ -372,11 +372,11 @@ export function GoogleSheetsPanel({
 
   const requestGasBatchSync = () => {
     onAskConfirm({
-      title: 'Push Full CRUD Sync via Google Apps Script?',
-      message: 'This will transmit all 12 MECI tabs (including Student Registrations, Quiz Results, Certificate Logs, Events, Questions, and Admission Leads) to your deployed Google Apps Script Web App and synchronize your linked Google Sheet.',
-      confirmLabel: 'Confirm Full Apps Script Sync',
+      title: 'Clean Old Google Sheet Data & Sync Updated Data?',
+      message: 'This will WIPE all old/demo rows across every tab in your Google Sheet and replace them with your clean, updated website data (including updated phone numbers +91-9260933792, +91-8081737022). Any AdminPassword row in your Settings tab will be safely preserved.',
+      confirmLabel: 'Clean Sheet & Sync Updated Data',
       onConfirm: async () => {
-        setGasBusy('Syncing all 12 tabs through Google Apps Script...');
+        setGasBusy('Cleaning old Google Sheet data and syncing all 12 tabs...');
         try {
           const res = await apiRequest<{
             spreadsheetId: string;
@@ -386,6 +386,7 @@ export function GoogleSheetsPanel({
           }>('/api/admin/gas/sync-all', {
             method: 'POST',
             token: adminToken,
+            body: { cleanAll: true },
           });
           setGasStatus((prev) => ({
             spreadsheetId: res.spreadsheetId,
@@ -396,10 +397,10 @@ export function GoogleSheetsPanel({
             serverTime: res.syncedAt,
           }));
           onFlash(
-            `Apps Script full sync complete: ${res.syncedCounts?.Students ?? 0} Students, ${res.syncedCounts?.QuizSubmissions ?? 0} Quiz Results, ${res.syncedCounts?.Certificates ?? 0} Certificates synced.`
+            `Google Sheet cleaned & updated! ${res.syncedCounts?.Events ?? 0} Events, ${res.syncedCounts?.Students ?? 0} Students, ${res.syncedCounts?.QuizSubmissions ?? 0} Quiz Results, ${res.syncedCounts?.Certificates ?? 0} Certificates synced.`
           );
         } catch (err) {
-          onError(err instanceof Error ? err.message : 'Apps Script batch sync failed.');
+          onError(err instanceof Error ? err.message : 'Apps Script clean & sync failed.');
         } finally {
           setGasBusy('');
         }
@@ -624,7 +625,7 @@ export function GoogleSheetsPanel({
               onClick={requestGasBatchSync}
               className="px-4 py-2.5 bg-[#DC2626] hover:bg-red-700 text-white rounded-lg text-xs font-bold disabled:opacity-40 inline-flex items-center gap-1.5"
             >
-              <UploadCloud className="w-4 h-4" /> Push All Website Data → Sheet
+              <UploadCloud className="w-4 h-4" /> Clean Old Sheet Data &amp; Push Updated Data
             </button>
             <button
               type="button"
@@ -634,6 +635,9 @@ export function GoogleSheetsPanel({
             >
               <DownloadCloud className="w-4 h-4" /> Pull All Live Data Sheet → Website
             </button>
+          </div>
+          <div className="p-3 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-950 dark:text-amber-200 leading-relaxed">
+            <strong>Google Sheets Admin Login:</strong> Add a row in your Google Sheet <span className="font-mono font-bold">Settings</span> tab with SettingKey = <span className="font-mono font-bold">AdminPassword</span> and SettingValue = your chosen password (or set it in the Settings tab). Admin login will verify directly from your Google Sheet automatically!
           </div>
           {isGasConfigured && (
             <label className="flex items-center gap-2.5 pt-2 text-xs font-semibold text-slate-700 dark:text-zinc-300 cursor-pointer">
@@ -815,7 +819,7 @@ export function GoogleSheetsPanel({
                       onClick={requestSyncPush}
                       className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
                     >
-                      <UploadCloud className="w-4 h-4" /> Push All 12 Tabs → Sheet
+                      <UploadCloud className="w-4 h-4" /> Clean Old Data &amp; Push All 12 Tabs → Sheet
                     </button>
                     <button
                       type="button"

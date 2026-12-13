@@ -75,11 +75,18 @@ interface AdminDashboardProps {
 
 export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminDashboardProps) {
   // Auth state
-  const [authStatus, setAuthStatus] = useState<{ isConfigured: boolean; usingEnvSecret: boolean } | null>(null);
+  const [authStatus, setAuthStatus] = useState<{
+    isConfigured: boolean;
+    usingEnvSecret: boolean;
+    googleSheetsConnected?: boolean;
+  } | null>(null);
   const [passwordInput, setPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [loginGasUrl, setLoginGasUrl] = useState('');
+  const [showSheetUrlInput, setShowSheetUrlInput] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [newAdminPassword, setNewAdminPassword] = useState('');
 
   // Main admin state
   const [tab, setTab] = useState<AdminTab>('dashboard');
@@ -157,29 +164,33 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
 
   useEffect(() => {
     if (!adminToken) {
-      apiRequest<{ isConfigured: boolean; usingEnvSecret: boolean }>('/api/admin/auth/status')
+      apiRequest<{ isConfigured: boolean; usingEnvSecret: boolean; googleSheetsConnected?: boolean }>('/api/admin/auth/status')
         .then(setAuthStatus)
-        .catch(() => setAuthStatus({ isConfigured: false, usingEnvSecret: false }));
+        .catch(() => setAuthStatus({ isConfigured: false, usingEnvSecret: false, googleSheetsConnected: false }));
     }
   }, [adminToken]);
 
   const handleAdminAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
-    if (!authStatus?.isConfigured && passwordInput !== confirmPasswordInput) {
+    const usingSheetLogin = Boolean(loginGasUrl.trim()) || Boolean(authStatus?.isConfigured);
+    if (!usingSheetLogin && passwordInput !== confirmPasswordInput) {
       setAuthError('Passwords do not match.');
       return;
     }
     setAuthLoading(true);
     try {
-      const endpoint = authStatus?.isConfigured ? '/api/admin/auth/login' : '/api/admin/auth/setup';
-      const res = await apiRequest<{ token: string }>(endpoint, {
+      const endpoint = usingSheetLogin ? '/api/admin/auth/login' : '/api/admin/auth/setup';
+      const payload: Record<string, string> = { password: passwordInput };
+      if (loginGasUrl.trim()) payload.gasWebhookUrl = loginGasUrl.trim();
+      const res = await apiRequest<{ token: string; authSource?: string }>(endpoint, {
         method: 'POST',
-        body: { password: passwordInput },
+        body: payload,
       });
       setAdminToken(res.token);
       setPasswordInput('');
       setConfirmPasswordInput('');
+      setLoginGasUrl('');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
@@ -291,19 +302,29 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
             <p className="text-sm text-slate-500">Checking authentication status...</p>
           ) : (
             <form onSubmit={handleAdminAuth} className="space-y-4">
-              {!authStatus.isConfigured ? (
+              {!authStatus.isConfigured && !loginGasUrl.trim() ? (
                 <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 space-y-1">
                   <p className="font-bold flex items-center gap-1.5">
-                    <Shield className="w-4 h-4" /> First-Run Admin Password Setup
+                    <Shield className="w-4 h-4" /> First-Run Setup or Google Sheets Login
                   </p>
                   <p>
-                    No admin password is set yet. Create a strong password (minimum 8 characters) to lock and claim your MECI Admin Dashboard.
+                    Create a new admin password (minimum 8 characters) OR connect your Google Apps Script URL below to sign in with the <span className="font-mono font-bold">AdminPassword</span> stored in your Google Sheet <span className="font-mono">Settings</span> tab.
                   </p>
                 </div>
               ) : (
-                <p className="text-xs text-slate-600 dark:text-zinc-400">
-                  Enter your server-verified administrator password to manage workshops, quizzes, certificates, and leads.
-                </p>
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#121217] border border-slate-200 dark:border-zinc-800 text-xs text-slate-600 dark:text-zinc-300 space-y-1">
+                  <p className="font-bold text-[#101014] dark:text-white flex items-center gap-1.5">
+                    <Shield className="w-3.5 h-3.5 text-[#DC2626]" />
+                    {authStatus.googleSheetsConnected || loginGasUrl.trim()
+                      ? 'Google Sheets Live Password Verification Active'
+                      : 'Server-Verified Admin Login'}
+                  </p>
+                  <p>
+                    {authStatus.googleSheetsConnected || loginGasUrl.trim()
+                      ? 'Your password is verified live against the AdminPassword row in your connected Google Sheet Settings tab.'
+                      : 'Enter your administrator password, or link your Google Sheet Apps Script URL below to verify from Google Sheets.'}
+                  </p>
+                </div>
               )}
 
               <div>
@@ -311,15 +332,15 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                 <input
                   type="password"
                   required
-                  minLength={8}
+                  minLength={authStatus.isConfigured || Boolean(loginGasUrl.trim()) ? 4 : 8}
                   value={passwordInput}
                   onChange={(e) => setPasswordInput(e.target.value)}
-                  placeholder="Minimum 8 characters"
+                  placeholder={authStatus.googleSheetsConnected || loginGasUrl.trim() ? 'Enter AdminPassword from Google Sheet' : 'Minimum 8 characters'}
                   className="w-full h-12 px-3.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014] text-sm"
                 />
               </div>
 
-              {!authStatus.isConfigured && (
+              {!authStatus.isConfigured && !loginGasUrl.trim() && (
                 <div>
                   <label className="block text-xs font-semibold mb-1.5">Confirm Password</label>
                   <input
@@ -334,6 +355,34 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                 </div>
               )}
 
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSheetUrlInput((v) => !v)}
+                  className="text-xs font-semibold text-[#DC2626] hover:underline"
+                >
+                  {showSheetUrlInput
+                    ? 'Hide Google Sheet Apps Script URL'
+                    : authStatus.googleSheetsConnected
+                    ? 'Change Google Sheet Apps Script URL'
+                    : 'Login using Google Sheet Password (Enter Apps Script URL)'}
+                </button>
+                {showSheetUrlInput && (
+                  <div className="mt-2 space-y-1">
+                    <label className="block text-[11px] font-semibold text-slate-600 dark:text-zinc-400">
+                      Google Apps Script Web App URL (Settings tab → AdminPassword)
+                    </label>
+                    <input
+                      type="url"
+                      value={loginGasUrl}
+                      onChange={(e) => setLoginGasUrl(e.target.value)}
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014] text-xs font-mono"
+                    />
+                  </div>
+                )}
+              </div>
+
               {authError && <p className="text-xs font-semibold text-[#DC2626]">{authError}</p>}
 
               <button
@@ -344,8 +393,8 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                 <Lock className="w-4 h-4" />
                 <span>
                   {authLoading
-                    ? 'Verifying...'
-                    : authStatus.isConfigured
+                    ? 'Verifying with Google Sheets...'
+                    : authStatus.isConfigured || loginGasUrl.trim()
                     ? 'Sign In to Admin Dashboard'
                     : 'Claim Admin Password & Enter'}
                 </span>
@@ -754,13 +803,27 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settingsForm) return;
+    if (newAdminPassword.trim() && newAdminPassword.trim().length < 8) {
+      setErrorMsg('New admin password must be at least 8 characters.');
+      return;
+    }
     try {
       await apiRequest('/api/admin/settings', {
         method: 'PUT',
         token: adminToken,
-        body: { settings: settingsForm },
+        body: {
+          settings: {
+            ...settingsForm,
+            ...(newAdminPassword.trim() ? { newAdminPassword: newAdminPassword.trim() } : {}),
+          },
+        },
       });
-      flash('Institute settings, branding assets, and course details saved.');
+      setNewAdminPassword('');
+      flash(
+        newAdminPassword.trim()
+          ? 'Settings & new AdminPassword saved and synced to Google Sheets!'
+          : 'Institute settings, phone numbers, branding assets, and course details saved.'
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save settings.');
     }
@@ -2184,6 +2247,18 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                     onChange={(e) => setSettingsForm({ ...settingsForm, gasWebhookUrl: e.target.value })}
                     placeholder="https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec"
                     className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014] font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    Update Admin Login Password (Optional · Syncs to Google Sheet <span className="font-mono">Settings → AdminPassword</span>)
+                  </label>
+                  <input
+                    type="password"
+                    value={newAdminPassword}
+                    onChange={(e) => setNewAdminPassword(e.target.value)}
+                    placeholder="Leave blank to keep current password (min 8 chars to update)"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014] text-xs"
                   />
                 </div>
                 <div>

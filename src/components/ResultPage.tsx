@@ -266,8 +266,13 @@ export function ResultPage({
   try { featuredBenefits = JSON.parse(settings.featuredCourseBenefitsJson || '[]'); } catch {}
   try { coursesCatalog = JSON.parse(settings.coursesCatalogJson || '[]'); } catch {}
 
-  const cleanWa = (settings.whatsapp || '').replace(/\D/g, '');
-  const cleanPhone = (settings.phone || '').replace(/[^\d+]/g, '');
+  const cleanWa = (settings.whatsapp || '').split(',')[0].replace(/\D/g, '');
+  const phoneNumbers = (settings.phone || '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((label) => ({ label, href: label.replace(/[^\d+]/g, '') }))
+    .filter((p) => p.href.length >= 7);
 
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-16">
@@ -767,15 +772,16 @@ export function ResultPage({
                 <span>Contact on WhatsApp</span>
               </a>
             )}
-            {cleanPhone && (
+            {phoneNumbers.map((p) => (
               <a
-                href={`tel:${cleanPhone}`}
+                key={p.href}
+                href={`tel:${p.href}`}
                 className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[42px]"
               >
                 <Phone className="w-4 h-4" />
-                <span>Call Institute</span>
+                <span>Call {p.label}</span>
               </a>
-            )}
+            ))}
             {safeHttpUrl(settings.mapsUrl) && (
               <a
                 href={safeHttpUrl(settings.mapsUrl)}

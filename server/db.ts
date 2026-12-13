@@ -373,8 +373,8 @@ export function initializeDatabase() {
     location: 'Birdpur, Siddharthnagar, Uttar Pradesh, India',
     directorName: 'Satya Kasaudhan',
     directorTitle: 'Director',
-    phone: '+91-98390-00000',
-    whatsapp: '919839000000',
+    phone: '+91-9260933792, +91-8081737022',
+    whatsapp: '919260933792',
     websiteUrl: 'https://marvellous-eucation.odoo.com/',
     mapsUrl: 'https://maps.google.com/?q=Birdpur+Siddharthnagar+Uttar+Pradesh',
     logoDataUrl: '',
@@ -423,6 +423,15 @@ export function initializeDatabase() {
     for (const [k, v] of Object.entries(defaultSettings)) {
       insertSetting.run(k, v);
     }
+    // Migrate legacy placeholder phone/WhatsApp values to updated institute numbers
+    db.prepare(
+      `UPDATE settings SET setting_value = ?
+       WHERE setting_key = 'phone' AND setting_value IN ('', '+91-98390-00000', '+91-9999999999', '9839000000', '9999999999')`
+    ).run('+91-9260933792, +91-8081737022');
+    db.prepare(
+      `UPDATE settings SET setting_value = ?
+       WHERE setting_key = 'whatsapp' AND setting_value IN ('', '919839000000', '919999999999')`
+    ).run('919260933792');
   });
   txSettings();
 
@@ -529,7 +538,15 @@ export function getAllSettings(): Record<string, string> {
   const map: Record<string, string> = {};
   let hasGasSecret = Boolean((process.env.GAS_WEBHOOK_SECRET || '').trim());
   for (const r of rows) {
-    if (r.setting_key === 'adminPasswordHash') continue; // never leak hash
+    const lowerKey = r.setting_key.toLowerCase();
+    if (
+      lowerKey === 'adminpasswordhash' ||
+      lowerKey === 'adminpassword' ||
+      lowerKey === 'admin_password' ||
+      lowerKey === 'password'
+    ) {
+      continue; // never leak password or hash
+    }
     if (r.setting_key === 'gasWebhookSecret') {
       if (r.setting_value.trim().length > 0) hasGasSecret = true;
       continue; // write-only secret

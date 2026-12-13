@@ -36,19 +36,44 @@ function setupDatabase() {
 
   // Events sheet starts clean; create workshops dynamically from the MECI Admin Console or directly in this sheet.
 
-  // Seed default settings
+  // Seed default settings with updated institute contact details
   const setSheet = ss.getSheetByName(CONFIG.SHEETS.SETTINGS);
   if (setSheet.getLastRow() < 2) {
-    setSheet.getRange(2, 1, 5, 2).setValues([
-      ['InstituteName', CONFIG.INSTITUTE_NAME],
-      ['Director', CONFIG.DIRECTOR],
-      ['Location', CONFIG.LOCATION],
+    setSheet.getRange(2, 1, 8, 2).setValues([
+      ['instituteName', CONFIG.INSTITUTE_NAME],
+      ['directorName', CONFIG.DIRECTOR],
+      ['location', CONFIG.LOCATION],
+      ['phone', '+91-9260933792, +91-8081737022'],
+      ['whatsapp', '919260933792'],
+      ['websiteUrl', 'https://marvellous-eucation.odoo.com/'],
       ['QuizDurationMinutes', '10'],
       ['TotalQuestions', '15'],
     ]);
   }
 
   Logger.log('MECI Skill Challenge Database initialized successfully: ' + ss.getUrl());
+  return { ok: true, spreadsheetUrl: ss.getUrl() };
+}
+
+/**
+ * Clean all old/demo rows across every data sheet while preserving your Settings & AdminPassword,
+ * and update institute contact numbers to +91-9260933792, +91-8081737022.
+ */
+function cleanOldDataAndReset() {
+  const ss = getSpreadsheet_();
+  const dataTabs = [
+    'Events', 'Students', 'EventQuestions', 'QuizSubmissions', 'StudentAnswers',
+    'Certificates', 'AdmissionLeads', 'LivePolls', 'PollResponses', 'ActivityLogs',
+  ];
+  dataTabs.forEach(function (name) {
+    const headers = SHEET_SCHEMAS[name];
+    if (headers) {
+      replaceSheetRowsLocked_(name, [headers]);
+    }
+  });
+  upsertRowByKeyLocked_(CONFIG.SHEETS.SETTINGS, 'SettingKey', 'phone', ['phone', '+91-9260933792, +91-8081737022']);
+  upsertRowByKeyLocked_(CONFIG.SHEETS.SETTINGS, 'SettingKey', 'whatsapp', ['whatsapp', '919260933792']);
+  Logger.log('Old data cleaned and updated phone numbers saved in: ' + ss.getUrl());
   return { ok: true, spreadsheetUrl: ss.getUrl() };
 }
 

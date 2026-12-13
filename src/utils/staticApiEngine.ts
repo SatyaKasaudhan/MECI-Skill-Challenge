@@ -114,6 +114,7 @@ interface StaticStore {
   attempts: Record<string, StaticAttempt>;
   studentSessions: Record<string, { studentId: string; eventId: string }>;
   adminTokens: string[];
+  adminPasswordHash?: string;
 }
 
 function istNow(): string {
@@ -201,8 +202,8 @@ function makeDefaultSettings(): PublicSettings {
     location: 'Birdpur, Siddharthnagar, Uttar Pradesh',
     directorName: 'Satya Kasaudhan',
     directorTitle: 'Director',
-    phone: '+91-9999999999',
-    whatsapp: '919999999999',
+    phone: '+91-9260933792, +91-8081737022',
+    whatsapp: '919260933792',
     websiteUrl: DEFAULT_WEBSITE_URL,
     mapsUrl: 'https://maps.google.com/?q=Birdpur+Siddharthnagar+Uttar+Pradesh',
     privacyNotice: 'Participant details are used strictly for workshop administration, quiz evaluation, and QR-verified digital certificates.',
@@ -701,6 +702,15 @@ function loadStore(): StaticStore {
         parsed.settings.logoDataUrl = parsed.settings.logoDataUrl || DEFAULT_LOGO_URL;
         parsed.settings.directorPhotoDataUrl = parsed.settings.directorPhotoDataUrl || DEFAULT_DIRECTOR_PHOTO_URL;
         parsed.settings.signatureDataUrl = parsed.settings.signatureDataUrl || DEFAULT_SIGNATURE_URL;
+        // Migrate legacy placeholder phone/WhatsApp values
+        const oldPhones = new Set(['', '+91-98390-00000', '+91-9999999999', '9839000000', '9999999999']);
+        const oldWhatsapps = new Set(['', '919839000000', '919999999999']);
+        if (oldPhones.has(String(parsed.settings.phone || '').trim())) {
+          parsed.settings.phone = '+91-9260933792, +91-8081737022';
+        }
+        if (oldWhatsapps.has(String(parsed.settings.whatsapp || '').trim())) {
+          parsed.settings.whatsapp = '919260933792';
+        }
         return parsed;
       }
     }
@@ -1375,16 +1385,147 @@ export async function handleStaticApiRequest<T>(
     return { ok: true } as T;
   }
 
-  // 16. ADMIN AUTH (Browser Demo Mode for GitHub Pages)
-  if (method === 'POST' && pathname === '/api/admin/auth/login') {
-    const pwd = String(body.password || '');
-    if (pwd !== 'MECI@Admin2026') {
-      httpError(401, 'Invalid instructor password. (GitHub Pages Demo Password: MECI@Admin2026)');
+  // 16. ADMIN AUTH (Google Sheets Settings Password + Salted WebCrypto Fallback)
+  const hashBrowserPassword = async (plain: string, saltHex?: string): Promise<string> => {
+    const salt =
+      saltHex ||
+      Array.from(crypto.getRandomValues(new Uint8Array(12)))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    const data = new TextEncoder().encode(`${salt}:${plain}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `${salt}:${hex}`;
+  };
+
+  const verifyBrowserPasswordHash = async (plain: string, stored: string): Promise<boolean> => {
+    const [salt, expectedHex] = stored.split(':');
+    if (!salt || !expectedHex) return false;
+    const computed = await hashBrowserPassword(plain, salt);
+    return computed === `${salt}:${expectedHex}`;
+  };
+
+  const isAllowedStaticGasUrl = (rawUrl: string): boolean => {
+    try {
+      const u = new URL(rawUrl.trim());
+      return (
+        u.protocol === 'https:' &&
+        (u.hostname === 'script.google.com' || u.hostname === 'script.googleusercontent.com')
+      );
+    } catch {
+      return false;
     }
-    const adminTok = `gh_adm_${Date.now()}`;
+  };
+
+  if (method === 'GET' && pathname === '/api/admin/auth/status') {
+    const gasUrl = String(store.settings.gasWebhookUrl || ENV_GAS_URL || '').trim();
+    const googleSheetsConnected = Boolean(gasUrl && isAllowedStaticGasUrl(gasUrl));
+    return {
+      isConfigured: Boolean(store.adminPasswordHash) || googleSheetsConnected,
+      usingEnvSecret: false,
+      googleSheetsConnected,
+    } as T;
+  }
+
+  if (method === 'POST' && pathname === '/api/admin/auth/setup') {
+    if (store.adminPasswordHash) {
+      httpError(409, 'Admin password is already configured. Please sign in.');
+    }
+    const pwd = String(body.password || '');
+    if (pwd.length < 8) {
+      httpError(400, 'Please choose an admin password of at least 8 characters.');
+    }
+    store.adminPasswordHash = await hashBrowserPassword(pwd);
+    const adminTok = `gh_adm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     store.adminTokens.push(adminTok);
     saveStore(store);
     return { token: adminTok } as T;
+  }
+
+  if (method === 'POST' && pathname === '/api/admin/auth/login') {
+    const pwd = String(body.password || '');
+    const suppliedGasUrl = String(body.gasWebhookUrl || '').trim();
+    if (suppliedGasUrl && !isAllowedStaticGasUrl(suppliedGasUrl)) {
+      httpError(400, 'Google Apps Script URL must start with https://script.google.com/ or https://script.googleusercontent.com/.');
+    }
+    const activeGasUrl = suppliedGasUrl || String(store.settings.gasWebhookUrl || ENV_GAS_URL || '').trim();
+    const hasGas = Boolean(activeGasUrl && isAllowedStaticGasUrl(activeGasUrl));
+
+    if (!store.adminPasswordHash && !hasGas) {
+      httpError(400, 'Please complete first-run setup or enter your Google Apps Script URL to verify from Google Sheets.');
+    }
+
+    if (hasGas) {
+      let checked = false;
+      let hasSheetPassword = false;
+      let sheetValid = false;
+      let sheetErr = '';
+      try {
+        const res = await callBrowserGasWebhook<{ ok: boolean; valid?: boolean; hasSheetPassword?: boolean }>(
+          activeGasUrl,
+          { action: 'VERIFY_ADMIN_SHEET_PASSWORD', password: pwd }
+        );
+        checked = true;
+        hasSheetPassword = Boolean(res.hasSheetPassword);
+        sheetValid = Boolean(res.valid);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/unsupported action|unknown action/i.test(msg)) {
+          try {
+            const readRes = await callBrowserGasWebhook<{ ok: boolean; rows?: string[][] }>(activeGasUrl, {
+              action: 'READ_SHEET',
+              sheetName: 'Settings',
+            });
+            checked = true;
+            const rows = Array.isArray(readRes.rows) ? readRes.rows : [];
+            for (let i = 1; i < rows.length; i++) {
+              const k = String(rows[i]?.[0] || '').trim().toLowerCase();
+              if (k === 'adminpassword' || k === 'admin_password' || k === 'password') {
+                const v = String(rows[i]?.[1] || '').trim();
+                if (v) {
+                  hasSheetPassword = true;
+                  sheetValid = pwd === v;
+                  break;
+                }
+              }
+            }
+          } catch (readErr) {
+            sheetErr = readErr instanceof Error ? readErr.message : 'Unable to read Google Sheets Settings.';
+          }
+        } else {
+          sheetErr = msg;
+        }
+      }
+
+      if (checked && hasSheetPassword) {
+        if (!sheetValid) {
+          httpError(401, 'Invalid admin password. Please enter the AdminPassword saved in your Google Sheet Settings tab.');
+        }
+        store.adminPasswordHash = await hashBrowserPassword(pwd);
+        if (suppliedGasUrl) store.settings.gasWebhookUrl = suppliedGasUrl;
+        const adminTok = `gh_adm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        store.adminTokens.push(adminTok);
+        saveStore(store);
+        return { token: adminTok, authSource: 'google_sheets' } as T;
+      }
+      if (suppliedGasUrl && sheetErr) {
+        httpError(400, `Could not reach Google Sheets to verify password: ${sheetErr}`);
+      }
+      if (suppliedGasUrl && checked && !hasSheetPassword && !store.adminPasswordHash) {
+        httpError(400, 'No "AdminPassword" row was found in your Google Sheet Settings tab.');
+      }
+    }
+
+    const localValid = store.adminPasswordHash ? await verifyBrowserPasswordHash(pwd, store.adminPasswordHash) : false;
+    if (!localValid) {
+      httpError(401, 'Invalid admin password.');
+    }
+    const adminTok = `gh_adm_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    store.adminTokens.push(adminTok);
+    saveStore(store);
+    return { token: adminTok, authSource: 'local' } as T;
   }
 
   if (method === 'POST' && pathname === '/api/admin/auth/logout') {
@@ -1422,9 +1563,17 @@ export async function handleStaticApiRequest<T>(
       return { settings: store.settings } as T;
     }
     if ((method === 'PATCH' || method === 'PUT') && pathname === '/api/admin/settings') {
-      const incoming = (body.settings && typeof body.settings === 'object' ? body.settings : body) as Partial<PublicSettings>;
-      store.settings = { ...store.settings, ...incoming };
-      if (incoming.defaultEventId !== undefined) store.defaultEventId = String(incoming.defaultEventId || '');
+      const rawIncoming = (body.settings && typeof body.settings === 'object' ? body.settings : body) as Record<string, unknown>;
+      const newAdminPwd = String(rawIncoming.newAdminPassword || '').trim();
+      if (newAdminPwd.length > 0) {
+        if (newAdminPwd.length < 8) httpError(400, 'Admin password must be at least 8 characters.');
+        store.adminPasswordHash = await hashBrowserPassword(newAdminPwd);
+        mirrorStaticRowToGas(store, 'Settings', 'SettingKey', 'AdminPassword', ['AdminPassword', newAdminPwd]);
+      }
+      const { newAdminPassword: _skipPwd, ...rest } = rawIncoming;
+      void _skipPwd;
+      store.settings = { ...store.settings, ...(rest as Partial<PublicSettings>) };
+      if (rest.defaultEventId !== undefined) store.defaultEventId = String(rest.defaultEventId || '');
       saveStore(store);
       return { ok: true, settings: store.settings } as T;
     }
@@ -1448,7 +1597,7 @@ export async function handleStaticApiRequest<T>(
     if (method === 'POST' && pathname === '/api/admin/gas/sync-all') {
       const url = String(store.settings.gasWebhookUrl || '').trim();
       const sheets = buildStaticSheetsSnapshot(store);
-      const res = await callBrowserGasWebhook(url, { action: 'BATCH_SYNC', sheets });
+      const res = await callBrowserGasWebhook(url, { action: 'BATCH_SYNC', cleanAll: true, sheets });
       return res as T;
     }
 

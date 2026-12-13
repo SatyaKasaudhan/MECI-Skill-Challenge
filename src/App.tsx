@@ -123,14 +123,26 @@ export default function App() {
       };
     }
 
-    // Route 2: Projector Presentation Mode (/presenter or /presenter/:eventId)
+    // Route 2: Projector Presentation Mode (/presenter or /presenter/:eventId) — Admin-only access
     if (presenterMatch) {
+      if (!adminToken) {
+        return {
+          key: 'admin-for-presenter',
+          node: (
+            <AdminDashboard
+              adminToken={adminToken}
+              setAdminToken={setAdminToken}
+              onNavigate={navigate}
+            />
+          ),
+        };
+      }
       const targetEvId = presenterMatch[1]
         ? decodeURIComponent(presenterMatch[1])
         : event?.event_id || activeEvents[0]?.event_id || '';
       return {
         key: `presenter-${targetEvId}`,
-        node: <ProjectorMode eventId={targetEvId} onExit={() => navigate('/')} />,
+        node: <ProjectorMode eventId={targetEvId} onExit={() => navigate('/admin')} />,
       };
     }
 

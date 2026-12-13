@@ -199,7 +199,7 @@ export async function ensureMeciTabsExist(accessToken: string, spreadsheetId: st
   return [...meta.tabNames, ...missing];
 }
 
-/** Clears old rows and batch-writes all 12 MECI tabs to Google Sheets */
+/** Clears ALL old rows across all 12 MECI tabs and batch-writes fresh updated data (preserving any AdminPassword row in Settings) */
 export async function syncSnapshotToGoogleSheet(
   accessToken: string,
   spreadsheetId: string,
@@ -207,25 +207,57 @@ export async function syncSnapshotToGoogleSheet(
 ) {
   await ensureMeciTabsExist(accessToken, spreadsheetId);
 
-  const tabNames = Object.keys(sheetsData);
-  // Clear ranges first so deleted records are also removed from Google Sheets
+  // Preserve any existing AdminPassword row in the Google Sheet Settings tab
+  let preservedAdminPwdRow: [string, string] | null = null;
+  try {
+    const existingSettings = await readTabFromGoogleSheet(accessToken, spreadsheetId, 'Settings');
+    for (let i = 1; i < existingSettings.length; i++) {
+      const k = String(existingSettings[i]?.[0] || '').trim();
+      const lower = k.toLowerCase();
+      if (lower === 'adminpassword' || lower === 'admin_password' || lower === 'password') {
+        const v = String(existingSettings[i]?.[1] || '').trim();
+        if (v) {
+          preservedAdminPwdRow = [k, v];
+          break;
+        }
+      }
+    }
+  } catch {
+    // Settings tab may be empty; continue cleanly
+  }
+
+  const tabsToClear = Array.from(new Set([...MECI_SHEET_TABS, ...Object.keys(sheetsData)]));
+  // Clear ranges first so ALL old/demo/deleted records are completely removed from Google Sheets
   await sheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
     accessToken,
     {
       method: 'POST',
       body: JSON.stringify({
-        ranges: tabNames.map((t) => `'${t}'!A:Z`),
+        ranges: tabsToClear.map((t) => `'${t}'!A:Z`),
       }),
     }
   );
 
   // Batch write updated values
-  const dataPayload = tabNames.map((tab) => ({
-    range: `'${tab}'!A1`,
-    majorDimension: 'ROWS',
-    values: sheetsData[tab],
-  }));
+  const tabNames = Object.keys(sheetsData);
+  const dataPayload = tabNames.map((tab) => {
+    let values = sheetsData[tab];
+    if (tab === 'Settings' && preservedAdminPwdRow) {
+      const alreadyIncluded = values.slice(1).some((r) => {
+        const k = String(r?.[0] || '').trim().toLowerCase();
+        return k === 'adminpassword' || k === 'admin_password' || k === 'password';
+      });
+      if (!alreadyIncluded) {
+        values = [...values, preservedAdminPwdRow];
+      }
+    }
+    return {
+      range: `'${tab}'!A1`,
+      majorDimension: 'ROWS',
+      values,
+    };
+  });
 
   await sheetsFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,

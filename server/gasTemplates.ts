@@ -155,19 +155,44 @@ function setupDatabase() {
 
   // Events sheet starts clean; create workshops dynamically from the MECI Admin Console or directly in this sheet.
 
-  // Seed default settings
+  // Seed default settings with updated institute contact details
   const setSheet = ss.getSheetByName(CONFIG.SHEETS.SETTINGS);
   if (setSheet.getLastRow() < 2) {
-    setSheet.getRange(2, 1, 5, 2).setValues([
-      ['InstituteName', CONFIG.INSTITUTE_NAME],
-      ['Director', CONFIG.DIRECTOR],
-      ['Location', CONFIG.LOCATION],
+    setSheet.getRange(2, 1, 8, 2).setValues([
+      ['instituteName', CONFIG.INSTITUTE_NAME],
+      ['directorName', CONFIG.DIRECTOR],
+      ['location', CONFIG.LOCATION],
+      ['phone', '+91-9260933792, +91-8081737022'],
+      ['whatsapp', '919260933792'],
+      ['websiteUrl', 'https://marvellous-eucation.odoo.com/'],
       ['QuizDurationMinutes', '10'],
       ['TotalQuestions', '15'],
     ]);
   }
 
   Logger.log('MECI Skill Challenge Database initialized successfully: ' + ss.getUrl());
+  return { ok: true, spreadsheetUrl: ss.getUrl() };
+}
+
+/**
+ * Clean all old/demo rows across every data sheet while preserving your Settings & AdminPassword,
+ * and update institute contact numbers to +91-9260933792, +91-8081737022.
+ */
+function cleanOldDataAndReset() {
+  const ss = getSpreadsheet_();
+  const dataTabs = [
+    'Events', 'Students', 'EventQuestions', 'QuizSubmissions', 'StudentAnswers',
+    'Certificates', 'AdmissionLeads', 'LivePolls', 'PollResponses', 'ActivityLogs',
+  ];
+  dataTabs.forEach(function (name) {
+    const headers = SHEET_SCHEMAS[name];
+    if (headers) {
+      replaceSheetRowsLocked_(name, [headers]);
+    }
+  });
+  upsertRowByKeyLocked_(CONFIG.SHEETS.SETTINGS, 'SettingKey', 'phone', ['phone', '+91-9260933792, +91-8081737022']);
+  upsertRowByKeyLocked_(CONFIG.SHEETS.SETTINGS, 'SettingKey', 'whatsapp', ['whatsapp', '919260933792']);
+  Logger.log('Old data cleaned and updated phone numbers saved in: ' + ss.getUrl());
   return { ok: true, spreadsheetUrl: ss.getUrl() };
 }
 
@@ -491,6 +516,9 @@ function doPost(e) {
       case 'BATCH_SYNC':
         result = syncBatchAll_(payload);
         break;
+      case 'VERIFY_ADMIN_SHEET_PASSWORD':
+        result = verifyAdminSheetPassword_(payload);
+        break;
 
       // Direct Entity CRUD Actions for Students, Quiz Results & Certificates
       case 'UPDATE_STUDENT':
@@ -629,6 +657,44 @@ function syncReadAllSheets_(payload) {
   };
 }
 
+function findAdminPasswordInSettingsSheet_() {
+  const rows = getSheetMatrix_(CONFIG.SHEETS.SETTINGS);
+  for (let i = 1; i < rows.length; i++) {
+    const key = String(rows[i][0] || '').trim();
+    const lower = key.toLowerCase();
+    if (lower === 'adminpassword' || lower === 'admin_password' || lower === 'password') {
+      const val = String(rows[i][1] || '').trim();
+      if (val) return { key: key, value: val };
+    }
+  }
+  return null;
+}
+
+function verifyAdminSheetPassword_(payload) {
+  if (!verifySyncOrAdmin_(payload)) {
+    return { ok: false, error: 'Unauthorized password verification request.' };
+  }
+  const candidate = String(payload && payload.password || '');
+  if (!candidate) {
+    return { ok: true, valid: false, hasSheetPassword: Boolean(findAdminPasswordInSettingsSheet_()) };
+  }
+  const sheetCred = findAdminPasswordInSettingsSheet_();
+  if (sheetCred) {
+    // Constant-length hash comparison to avoid timing leaks
+    const valid = sha256Hex_(candidate) === sha256Hex_(sheetCred.value);
+    return { ok: true, valid: valid, hasSheetPassword: true, source: 'SETTINGS_SHEET' };
+  }
+  // Fallback to Script Properties ADMIN_HASH if configured
+  const props = PropertiesService.getScriptProperties();
+  const salt = props.getProperty('ADMIN_SALT');
+  const expected = props.getProperty('ADMIN_HASH');
+  if (salt && expected) {
+    const actual = sha256Hex_(salt + ':' + candidate);
+    return { ok: true, valid: actual === expected, hasSheetPassword: true, source: 'SCRIPT_PROPERTIES' };
+  }
+  return { ok: true, valid: false, hasSheetPassword: false };
+}
+
 function syncBatchAll_(payload) {
   if (!verifySyncOrAdmin_(payload)) {
     return { ok: false, error: 'Unauthorized sync request.' };
@@ -636,11 +702,35 @@ function syncBatchAll_(payload) {
   const sheetsMap = payload.sheets || {};
   const allowedSheets = getAllowedPublicSheets_();
   const syncedCounts = {};
+
+  // Preserve any existing AdminPassword row in Settings so clean-and-sync never wipes login credentials
+  const existingAdminCred = findAdminPasswordInSettingsSheet_();
+
   Object.keys(sheetsMap).forEach(function (name) {
     if (allowedSheets.indexOf(name) !== -1 && Array.isArray(sheetsMap[name])) {
-      syncedCounts[name] = replaceSheetRowsLocked_(name, sheetsMap[name]);
+      let rowsToWrite = sheetsMap[name];
+      if (name === CONFIG.SHEETS.SETTINGS && existingAdminCred) {
+        const hasIncomingPwd = rowsToWrite.slice(1).some(function (r) {
+          const k = String(r && r[0] || '').trim().toLowerCase();
+          return k === 'adminpassword' || k === 'admin_password' || k === 'password';
+        });
+        if (!hasIncomingPwd) {
+          rowsToWrite = rowsToWrite.concat([[existingAdminCred.key, existingAdminCred.value]]);
+        }
+      }
+      syncedCounts[name] = replaceSheetRowsLocked_(name, rowsToWrite);
     }
   });
+
+  // When cleanAll is requested, ensure any omitted public tabs are also wiped clean (headers only)
+  if (payload.cleanAll) {
+    allowedSheets.forEach(function (name) {
+      if (name !== CONFIG.SHEETS.SETTINGS && !Object.prototype.hasOwnProperty.call(sheetsMap, name) && SHEET_SCHEMAS[name]) {
+        syncedCounts[name] = replaceSheetRowsLocked_(name, [SHEET_SCHEMAS[name]]);
+      }
+    });
+  }
+
   const ss = getSpreadsheet_();
   logActivity_('', 'GAS_BATCH_SYNC', 'WEBHOOK', JSON.stringify(syncedCounts));
   return {
