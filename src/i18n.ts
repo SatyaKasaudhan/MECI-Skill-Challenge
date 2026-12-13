@@ -1,9 +1,10 @@
 import { Lang } from './types';
+import { assetUrl } from './utils/routing';
 
-export const DEFAULT_LOGO_URL = '/assets/aistudio/Marvellous_Education_Computer_Institute_14494cff.png';
-export const DEFAULT_DIRECTOR_PHOTO_URL = '/assets/aistudio/photo_cae13370.jpg';
-export const DEFAULT_SIGNATURE_URL = '/assets/aistudio/Isolated_dark_blue_handwritten_signature_2ab2d0a3.png';
-export const DEFAULT_HERO_URL = '/src/assets/images/workshop_hero_campus_1797053758922.jpg';
+export const DEFAULT_LOGO_URL = assetUrl('assets/aistudio/Marvellous_Education_Computer_Institute_14494cff.png');
+export const DEFAULT_DIRECTOR_PHOTO_URL = assetUrl('assets/aistudio/photo_cae13370.jpg');
+export const DEFAULT_SIGNATURE_URL = assetUrl('assets/aistudio/Isolated_dark_blue_handwritten_signature_2ab2d0a3.png');
+export const DEFAULT_HERO_URL = assetUrl('src/assets/images/workshop_hero_campus_1797053758922.jpg');
 export const DEFAULT_WEBSITE_URL = 'https://marvellous-eucation.odoo.com/';
 
 export const COURSES_LIST = [

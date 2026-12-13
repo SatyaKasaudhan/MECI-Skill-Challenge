@@ -57,9 +57,17 @@ git push -u origin main
 
 ## Deploy Live from GitHub
 
-> **Note:** This is a full-stack app (React + Express API + SQLite), so **GitHub Pages** (static-only) cannot run the backend. Use one of the GitHub-connected hosts below instead:
+### Option 1: GitHub Pages (Automatic via GitHub Actions — Recommended for Instant Live Hosting)
+This repository includes `.github/workflows/deploy-gh-pages.yml` and an automatic static browser engine (`npm run build:gh-pages`) so all workshops, live animated leaderboard + charts/SmartArt, bilingual quiz, instant A4 PDF certificates, QR verification, and Admin Demo Console (`MECI@Admin2026`) work live on `https://<username>.github.io/<repo>/`.
 
-### Option 1: Render.com (Recommended — Free Tier & Auto-Deploy from GitHub)
+1. Push / sync the latest code to your GitHub repository (`main` branch).
+2. Open your repository on GitHub -> **Settings** -> **Pages** (left sidebar).
+3. Under **Build and deployment -> Source**, select **GitHub Actions**.
+4. Open the **Actions** tab and wait ~1 minute for **Deploy MECI Skill Challenge to GitHub Pages** to turn green. Your live URL will appear at the top of **Settings -> Pages**!
+
+> **Optional Shared Multi-Device Backend:** If you later host the Express backend on Render/Railway, add `VITE_API_BASE_URL` under GitHub **Settings -> Secrets and variables -> Actions -> Variables** and re-run the workflow so GitHub Pages connects directly to your shared SQLite database.
+
+### Option 2: Render.com (Free Full-Stack Node.js + SQLite Hosting)
 1. Push this project to your GitHub repository (using AI Studio's **GitHub** button in the top bar).
 2. Go to [https://render.com](https://render.com) -> Sign in with **GitHub**.
 3. Click **New +** -> **Blueprint** (or **Web Service**) and select your repository.

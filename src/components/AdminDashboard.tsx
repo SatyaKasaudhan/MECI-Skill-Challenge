@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { CertificateRecord, LeaderboardEntry, PublicSettings, WorkshopEvent } from '../types';
 import { apiRequest, downloadAuthenticatedFile } from '../utils/api';
+import { buildPublicAppUrl } from '../utils/routing';
 import { generateAdminSummaryPdf } from '../utils/certificatePdf';
 import { DEFAULT_DIRECTOR_PHOTO_URL, DEFAULT_LOGO_URL, DEFAULT_SIGNATURE_URL } from '../i18n';
 import { BrandLogo } from './BrandLogo';
@@ -373,7 +374,7 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
   };
 
   const openQrForEvent = async (evId: string) => {
-    const url = `${window.location.origin}/event/${encodeURIComponent(evId)}`;
+    const url = buildPublicAppUrl(`/event/${encodeURIComponent(evId)}`);
     const png = await QRCode.toDataURL(url, { width: 512, margin: 2 });
     setQrModal({ eventId: evId, url, png });
   };
@@ -1152,7 +1153,7 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                       </button>
                       <button
                         onClick={() => {
-                          navigator.clipboard?.writeText(`${window.location.origin}/event/${ev.event_id}`);
+                          navigator.clipboard?.writeText(buildPublicAppUrl(`/event/${encodeURIComponent(ev.event_id)}`));
                           flash(`Registration link copied for ${ev.event_id}.`);
                         }}
                         className="px-3 py-2 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
@@ -1922,7 +1923,9 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                           </button>
                           <button
                             onClick={() => {
-                              navigator.clipboard?.writeText(`${window.location.origin}/verify?token=${c.verification_token}`);
+                              navigator.clipboard?.writeText(
+                                buildPublicAppUrl(`/verify?token=${encodeURIComponent(c.verification_token)}`)
+                              );
                               flash(`Verification URL copied for ${c.certificate_id}.`);
                             }}
                             className="text-slate-700 dark:text-zinc-300 hover:underline font-semibold"

@@ -1,3 +1,8 @@
+import { IS_STATIC_GH_PAGES } from './routing';
+import { exportStaticDownload, handleStaticApiRequest } from './staticApiEngine';
+
+const API_BASE_URL = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
 export class ApiError extends Error {
   status: number;
   data: Record<string, unknown>;
@@ -19,6 +24,18 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const { method = 'GET', body, token, retries = method === 'GET' ? 2 : 1 } = options;
 
+  // In GitHub Pages static mode (when no external backend URL is provided), serve via in-browser engine
+  if (IS_STATIC_GH_PAGES && !API_BASE_URL && url.startsWith('/api/')) {
+    try {
+      return await handleStaticApiRequest<T>(url, { method, body, token });
+    } catch (err) {
+      const e = err as Error & { status?: number; data?: Record<string, unknown> };
+      throw new ApiError(e.message || 'Request failed', e.status || 400, e.data || {});
+    }
+  }
+
+  const targetUrl = API_BASE_URL && url.startsWith('/api/') ? `${API_BASE_URL}${url}` : url;
+
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -26,7 +43,7 @@ export async function apiRequest<T>(
       if (body !== undefined) headers['Content-Type'] = 'application/json';
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch(url, {
+      const res = await fetch(targetUrl, {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -63,7 +80,13 @@ export async function apiRequest<T>(
 }
 
 export async function downloadAuthenticatedFile(url: string, token: string, fallbackFilename: string) {
-  const res = await fetch(url, {
+  if (IS_STATIC_GH_PAGES && !API_BASE_URL && url.startsWith('/api/')) {
+    exportStaticDownload(url, fallbackFilename);
+    return;
+  }
+
+  const targetUrl = API_BASE_URL && url.startsWith('/api/') ? `${API_BASE_URL}${url}` : url;
+  const res = await fetch(targetUrl, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {

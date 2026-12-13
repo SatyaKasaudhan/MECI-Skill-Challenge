@@ -14,6 +14,7 @@ import {
 import { CertificateRecord, CourseItem, Lang, LeaderboardEntry, PublicSettings } from '../types';
 import { COURSES_LIST, t } from '../i18n';
 import { apiRequest, safeHttpUrl } from '../utils/api';
+import { buildAppHref } from '../utils/routing';
 import { generateCertificatePdf } from '../utils/certificatePdf';
 import { BrandLogo } from './BrandLogo';
 
@@ -448,7 +449,7 @@ export function ResultPage({
                         </span>
                       </button>
                       <a
-                        href={`/verify?token=${encodeURIComponent(cert.verification_token)}`}
+                        href={buildAppHref(`/verify?token=${encodeURIComponent(cert.verification_token)}`)}
                         className="px-3.5 py-3 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1 min-h-[44px]"
                       >
                         <span>Verify</span>

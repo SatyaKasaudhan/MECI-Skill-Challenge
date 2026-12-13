@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { DEFAULT_LOGO_URL, DEFAULT_SIGNATURE_URL } from '../i18n';
+import { buildPublicAppUrl } from './routing';
 
 export interface CertificateRenderInput {
   certificateId: string;
@@ -128,7 +129,7 @@ export async function generateCertificatePdf(input: CertificateRenderInput): Pro
   drawCorner(W - 102, H - 102, -1, -1);
 
   // Load images in parallel
-  const verifyUrl = `${window.location.origin}/verify?token=${encodeURIComponent(input.verificationToken)}`;
+  const verifyUrl = buildPublicAppUrl(`/verify?token=${encodeURIComponent(input.verificationToken)}`);
   const [logoImg, sigImg, sealImg, qrDataUrl] = await Promise.all([
     loadImage(input.logoUrl || DEFAULT_LOGO_URL),
     loadImage(input.signatureUrl || DEFAULT_SIGNATURE_URL),

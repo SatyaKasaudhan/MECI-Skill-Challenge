@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Lang, PublicSettings, WorkshopEvent } from './types';
 import { apiRequest } from './utils/api';
+import { getCurrentRoutePath, navigateToRoute } from './utils/routing';
 import { LandingPage } from './components/LandingPage';
 import { RegistrationForm } from './components/RegistrationForm';
 import { ParticipantDashboard } from './components/ParticipantDashboard';
@@ -21,7 +22,7 @@ interface StudentSessionState {
 type StudentView = 'LANDING' | 'REGISTER' | 'DASHBOARD' | 'QUIZ' | 'RESULT';
 
 export default function App() {
-  const [routePath, setRoutePath] = useState(() => window.location.pathname + window.location.search);
+  const [routePath, setRoutePath] = useState(() => getCurrentRoutePath());
   const [lang, setLang] = useState<Lang>(() => (localStorage.getItem('meci_lang') === 'hi' ? 'hi' : 'en'));
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('meci_theme') === 'dark');
 
@@ -53,16 +54,20 @@ export default function App() {
     localStorage.setItem('meci_lang', lang);
   }, [lang]);
 
-  // Listen to browser back/forward SPA navigation
+  // Listen to browser back/forward SPA navigation (History API + Hash routing for GitHub Pages)
   useEffect(() => {
-    const onPop = () => setRoutePath(window.location.pathname + window.location.search);
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    const onRouteChange = () => setRoutePath(getCurrentRoutePath());
+    window.addEventListener('popstate', onRouteChange);
+    window.addEventListener('hashchange', onRouteChange);
+    return () => {
+      window.removeEventListener('popstate', onRouteChange);
+      window.removeEventListener('hashchange', onRouteChange);
+    };
   }, []);
 
   const navigate = useCallback((path: string) => {
-    window.history.pushState({}, '', path);
-    setRoutePath(path);
+    navigateToRoute(path);
+    setRoutePath(path.startsWith('/') ? path : `/${path}`);
     window.scrollTo({ top: 0 });
   }, []);
 

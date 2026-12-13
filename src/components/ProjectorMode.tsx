@@ -13,6 +13,7 @@ import { Bar } from 'react-chartjs-2';
 import { Award, Maximize2, Minimize2, Trophy, Users } from 'lucide-react';
 import { LeaderboardEntry, PublicSettings } from '../types';
 import { apiRequest } from '../utils/api';
+import { buildPublicAppUrl } from '../utils/routing';
 import { BrandLogo } from './BrandLogo';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
@@ -72,7 +73,7 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [countdownLeft, setCountdownLeft] = useState(0);
 
-  const registrationUrl = `${window.location.origin}/event/${encodeURIComponent(eventId)}`;
+  const registrationUrl = buildPublicAppUrl(`/event/${encodeURIComponent(eventId)}`);
 
   useEffect(() => {
     QRCode.toDataURL(registrationUrl, {
