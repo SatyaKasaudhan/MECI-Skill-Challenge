@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import QRCode from 'qrcode';
 import {
   Chart as ChartJS,
@@ -10,11 +11,17 @@ import {
   Legend,
 } from 'chart.js';
 import { Bar } from 'react-chartjs-2';
-import { Award, Maximize2, Minimize2, Trophy, Users } from 'lucide-react';
+import { Award, Maximize2, Minimize2, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
 import { LeaderboardEntry, PublicSettings } from '../types';
 import { apiRequest } from '../utils/api';
 import { buildPublicAppUrl } from '../utils/routing';
 import { BrandLogo } from './BrandLogo';
+import {
+  playCelebrationFanfare,
+  playCorrectAnswer,
+  playOptionSelect,
+  useSoundEnabled,
+} from '../utils/soundHaptics';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
@@ -72,6 +79,9 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
   const [qrUrl, setQrUrl] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [countdownLeft, setCountdownLeft] = useState(0);
+  const [soundEnabled, setSoundEnabled] = useSoundEnabled();
+  const revealedPlayedRef = useRef<Set<string>>(new Set());
+  const lastSlideRef = useRef<string>('');
 
   const registrationUrl = buildPublicAppUrl(`/event/${encodeURIComponent(eventId)}`);
 
@@ -115,6 +125,24 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
     return () => clearInterval(tId);
   }, [data?.event.countdownEndIso]);
 
+  useEffect(() => {
+    const lq = data?.liveQuestion;
+    if (lq && lq.revealed && !revealedPlayedRef.current.has(lq.questionId)) {
+      revealedPlayedRef.current.add(lq.questionId);
+      playCorrectAnswer();
+    }
+  }, [data?.liveQuestion]);
+
+  useEffect(() => {
+    const slideNow = data?.event.presenterSlide || '';
+    if (!slideNow || lastSlideRef.current === slideNow) return;
+    const prev = lastSlideRef.current;
+    lastSlideRef.current = slideNow;
+    if (prev && (slideNow === 'LEADERBOARD' || slideNow === 'CERTIFICATES')) {
+      playCelebrationFanfare();
+    }
+  }, [data?.event.presenterSlide]);
+
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().then(() => setIsFullscreen(true)).catch(() => {});
@@ -142,9 +170,9 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
   const fmtTimer = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
   return (
-    <div className="min-h-screen bg-[#101014] text-white flex flex-col justify-between p-6 sm:p-10 select-none">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#101014] text-white flex flex-col justify-between p-4 sm:p-8 lg:p-10 select-none">
       {/* Top Institutional Bar (Public only — zero admin controls!) */}
-      <header className="flex items-center justify-between gap-6 border-b border-zinc-800 pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-4 sm:gap-6 border-b border-zinc-800 pb-4">
         <div className="flex items-center gap-4">
           <BrandLogo logoDataUrl={settings.logoDataUrl} size="lg" />
           <div>
@@ -158,7 +186,7 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-4 sm:gap-5">
           <div className="text-right">
             <p className="text-xs text-zinc-400 flex items-center justify-end gap-1.5">
               <Users className="w-4 h-4 text-[#DC2626]" />
@@ -169,15 +197,28 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
             </p>
           </div>
           <button
+            type="button"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              if (next) playOptionSelect();
+            }}
+            title={soundEnabled ? 'Projector Sound: ON' : 'Projector Sound: OFF'}
+            aria-label={soundEnabled ? 'Mute projector sound' : 'Enable projector sound'}
+            className="p-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:text-white hover:border-zinc-500 transition-colors"
+          >
+            {soundEnabled ? <Volume2 className="w-5 h-5 text-[#D4AF37]" /> : <VolumeX className="w-5 h-5 text-zinc-500" />}
+          </button>
+          <button
             onClick={toggleFullscreen}
             title="Toggle Full Screen"
-            className="p-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:text-white hover:border-zinc-500"
+            className="p-2.5 rounded-lg border border-zinc-700 text-zinc-300 hover:text-white hover:border-zinc-500 transition-colors"
           >
             {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
           </button>
           <button
             onClick={onExit}
-            className="px-3 py-2 text-xs font-semibold rounded-lg border border-zinc-700 text-zinc-300 hover:text-white"
+            className="px-3 py-2 text-xs font-semibold rounded-lg border border-zinc-700 text-zinc-300 hover:text-white transition-colors"
           >
             Exit
           </button>
@@ -186,8 +227,17 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
 
       {/* Main 16:9 Slide Viewport controlled remotely from Admin Dashboard */}
       <main className="flex-1 flex items-center justify-center py-6">
+        <AnimatePresence mode="wait">
+        <motion.div
+          key={`${slide}-${liveQuestion?.questionId || ''}-${poll?.pollId || ''}`}
+          initial={{ opacity: 0, y: 18, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -14, scale: 0.985 }}
+          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          className="w-full flex items-center justify-center"
+        >
         {slide === 'WELCOME' && (
-          <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <div className="w-full max-w-[1360px] grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
             <div className="lg:col-span-7 space-y-6">
               <p className="text-base font-bold text-[#DC2626] tracking-wide">
                 MECI SKILL CHALLENGE · {settings.tagline}
@@ -198,7 +248,7 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
               <p className="text-lg sm:text-2xl text-zinc-300 leading-relaxed">
                 Register on your phone, participate in interactive polls &amp; quiz, and download your instant verified certificate.
               </p>
-              <div className="p-4 rounded-xl bg-zinc-900 border border-zinc-800 inline-block">
+              <div className="p-4 rounded-xl bg-zinc-900 border border-zinc-800 inline-block max-w-full">
                 <p className="text-xs text-zinc-400">Direct Workshop Link</p>
                 <p className="font-mono text-sm sm:text-lg text-[#D4AF37] break-all mt-0.5">
                   {registrationUrl}
@@ -206,11 +256,17 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
               </div>
             </div>
             <div className="lg:col-span-5 flex flex-col items-center">
-              <div className="p-5 bg-white rounded-2xl shadow-2xl border-4 border-[#D4AF37]">
-                {qrUrl && <img src={qrUrl} alt="Workshop Registration QR Code" className="w-72 h-72 sm:w-80 sm:h-80" />}
-              </div>
+              <motion.div
+                initial={{ scale: 0.92, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ delay: 0.12, duration: 0.4 }}
+                className="p-5 bg-white rounded-2xl shadow-2xl border-4 border-[#D4AF37]"
+              >
+                {qrUrl && <img src={qrUrl} alt="Workshop Registration QR Code" className="w-64 h-64 sm:w-80 sm:h-80" />}
+              </motion.div>
               <p className="mt-4 text-sm font-mono text-zinc-400">
-                Event ID: {event.eventId} · {event.duration}
+                Event ID: {event.eventId}
+                {event.duration && event.duration.trim() ? ` · ${event.duration}` : ''}
               </p>
             </div>
           </div>
@@ -472,10 +528,12 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
             </p>
           </div>
         )}
+        </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Quiet Footer */}
-      <footer className="flex items-center justify-between text-xs text-zinc-500 border-t border-zinc-800 pt-3">
+      <footer className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 border-t border-zinc-800 pt-3">
         <span>{settings.instituteName} · {settings.location}</span>
         <span>Slide: {slide} · Auto-synced</span>
       </footer>

@@ -252,7 +252,11 @@ export async function generateCertificatePdf(input: CertificateRenderInput): Pro
 
   ctx.fillStyle = '#475569';
   ctx.font = '600 30px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(`Workshop Duration: ${input.duration}   ·   Issue Date: ${input.issueDate}`, cx, cursorY + 22);
+  const durationTrimmed = String(input.duration || '').trim();
+  const metaLine = durationTrimmed
+    ? `Workshop Duration: ${durationTrimmed}   ·   Issue Date: ${input.issueDate}`
+    : `Issue Date: ${input.issueDate}`;
+  ctx.fillText(metaLine, cx, cursorY + 22);
 
   // 9. Footer Zone: Verification QR (Left), Optional Seal (Center), Director Signature (Right)
   const footerBaseY = 1480;

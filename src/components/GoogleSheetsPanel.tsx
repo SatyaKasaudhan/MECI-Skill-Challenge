@@ -21,6 +21,7 @@ import {
   getSpreadsheetMetadata,
   initGoogleSheetsAuth,
   MECI_SHEET_TABS,
+  readAllTabsFromGoogleSheet,
   readTabFromGoogleSheet,
   signInWithGoogleSheets,
   signOutGoogleSheets,
@@ -53,8 +54,8 @@ interface GasPingStatus {
   serverTime: string;
 }
 
-const IMPORTABLE_TABS = ['Students', 'Certificates', 'Questions', 'AdmissionLeads'];
-const GAS_READABLE_TABS = ['Students', 'QuizSubmissions', 'Certificates', 'Events', 'AdmissionLeads', 'Questions'];
+const IMPORTABLE_TABS = ['Events', 'Questions', 'Students', 'QuizSubmissions', 'Certificates', 'AdmissionLeads', 'LivePolls', 'Settings'];
+const GAS_READABLE_TABS = ['Events', 'Students', 'QuizSubmissions', 'Certificates', 'Questions', 'AdmissionLeads', 'LivePolls', 'Settings'];
 
 export function GoogleSheetsPanel({
   adminToken,
@@ -425,7 +426,85 @@ export function GoogleSheetsPanel({
     }
   };
 
+  const handleGasPullAllLive = async () => {
+    setGasBusy('Fetching all live tabs from Google Sheets into website...');
+    try {
+      const res = await apiRequest<{
+        importedCounts: Record<string, number>;
+        spreadsheetId?: string;
+        spreadsheetUrl?: string;
+        fetchedAt: string;
+      }>('/api/admin/gas/pull-all', {
+        method: 'POST',
+        token: adminToken,
+      });
+      await onSettingsUpdated();
+      const summary = Object.entries(res.importedCounts || {})
+        .filter(([, count]) => count > 0)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(', ');
+      onFlash(`Live fetch from Google Sheets complete! ${summary || 'All tabs checked and up to date.'}`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Failed to pull all live data from Google Sheets.');
+    } finally {
+      setGasBusy('');
+    }
+  };
+
+  const handleToggleAutoPull = async (enabled: boolean) => {
+    setGasBusy(enabled ? 'Enabling live auto-sync from Google Sheets...' : 'Pausing live auto-sync...');
+    try {
+      await apiRequest('/api/admin/settings', {
+        method: 'PUT',
+        token: adminToken,
+        body: { settings: { googleSheetsAutoPull: enabled ? '1' : '0' } },
+      });
+      await onSettingsUpdated();
+      onFlash(
+        enabled
+          ? 'Live Auto-Sync enabled: edits in Google Sheets now refresh automatically on the website.'
+          : 'Live Auto-Sync paused. You can still pull manually anytime.'
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Unable to update auto-sync setting.');
+    } finally {
+      setGasBusy('');
+    }
+  };
+
+  const handleOAuthPullAllLive = async () => {
+    const token = getGoogleSheetsAccessToken();
+    if (!token || !connectedMeta) {
+      setNeedsAuth(true);
+      return;
+    }
+    setBusy('Fetching all live tabs from Google Sheets into website...');
+    try {
+      const tabsToPull = IMPORTABLE_TABS.filter((t) => connectedMeta.tabNames.includes(t));
+      const allData = await readAllTabsFromGoogleSheet(token, connectedMeta.spreadsheetId, tabsToPull);
+      const importedSummary: string[] = [];
+      for (const tab of tabsToPull) {
+        const rows = allData[tab] || [];
+        if (rows.length >= 2) {
+          const res = await apiRequest<{ imported: number }>('/api/admin/sheets/import-rows', {
+            method: 'POST',
+            token: adminToken,
+            body: { sheetName: tab, rows },
+          });
+          if (res.imported > 0) importedSummary.push(`${tab}: ${res.imported}`);
+        }
+      }
+      await onSettingsUpdated();
+      onFlash(`Live fetch from "${connectedMeta.title}" complete! ${importedSummary.join(', ') || 'No new rows found.'}`);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Unable to pull all live tabs from Google Sheets.');
+    } finally {
+      setBusy('');
+    }
+  };
+
   const isGasConfigured = Boolean((settings?.gasWebhookUrl || '').trim());
+  const autoPullEnabled = settings?.googleSheetsAutoPull !== '0';
 
   return (
     <div className="space-y-6">
@@ -545,9 +624,28 @@ export function GoogleSheetsPanel({
               onClick={requestGasBatchSync}
               className="px-4 py-2.5 bg-[#DC2626] hover:bg-red-700 text-white rounded-lg text-xs font-bold disabled:opacity-40 inline-flex items-center gap-1.5"
             >
-              <UploadCloud className="w-4 h-4" /> Push Full CRUD Sync via Apps Script
+              <UploadCloud className="w-4 h-4" /> Push All Website Data → Sheet
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(gasBusy) || !isGasConfigured}
+              onClick={handleGasPullAllLive}
+              className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold disabled:opacity-40 inline-flex items-center gap-1.5"
+            >
+              <DownloadCloud className="w-4 h-4" /> Pull All Live Data Sheet → Website
             </button>
           </div>
+          {isGasConfigured && (
+            <label className="flex items-center gap-2.5 pt-2 text-xs font-semibold text-slate-700 dark:text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoPullEnabled}
+                onChange={(e) => handleToggleAutoPull(e.target.checked)}
+                className="w-4 h-4 accent-[#DC2626]"
+              />
+              <span>Auto Live Sync from Google Sheet → Website (fetches fresh sheet updates automatically in the background)</span>
+            </label>
+          )}
         </form>
 
         {/* GAS Live Status + Read/Import via Apps Script */}
@@ -717,7 +815,15 @@ export function GoogleSheetsPanel({
                       onClick={requestSyncPush}
                       className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
                     >
-                      <UploadCloud className="w-4 h-4" /> Sync All 12 Tabs to Sheet
+                      <UploadCloud className="w-4 h-4" /> Push All 12 Tabs → Sheet
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={handleOAuthPullAllLive}
+                      className="px-4 py-2.5 bg-[#DC2626] hover:bg-red-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <DownloadCloud className="w-4 h-4" /> Pull All Live Sheet → Website
                     </button>
                     {safeHttpUrl(connectedMeta.spreadsheetUrl) && (
                       <a

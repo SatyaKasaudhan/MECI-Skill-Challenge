@@ -328,6 +328,406 @@ function buildAllSheetsSnapshot(): Record<string, string[][]> {
   };
 }
 
+const ALL_SYNCABLE_TABS = [
+  'Events',
+  'Questions',
+  'Students',
+  'QuizSubmissions',
+  'Certificates',
+  'AdmissionLeads',
+  'LivePolls',
+  'Settings',
+] as const;
+
+function importSheetRowsIntoDb(sheetName: string, rows: unknown[][]): { ok: true; imported: number } | { ok: false; error: string } {
+  if (!Array.isArray(rows) || rows.length < 2) {
+    return { ok: true, imported: 0 };
+  }
+  let imported = 0;
+
+  if (sheetName === 'Events') {
+    const ins = db.prepare(`
+      INSERT INTO events (
+        event_id, event_name, institution_name, event_date, duration, instructor,
+        registration_status, workshop_status, quiz_status, certificate_status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(event_id) DO UPDATE SET
+        event_name = excluded.event_name,
+        institution_name = excluded.institution_name,
+        event_date = excluded.event_date,
+        duration = excluded.duration,
+        instructor = excluded.instructor,
+        registration_status = excluded.registration_status,
+        workshop_status = excluded.workshop_status,
+        quiz_status = excluded.quiz_status,
+        certificate_status = excluded.certificate_status
+    `);
+    const now = istNow();
+    const tx = db.transaction(() => {
+      for (let i = 1; i < rows.length; i++) {
+        const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
+        const eventId = c[0].toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+        if (!eventId || !c[1] || !c[2]) continue;
+        const regStatus = c[6]?.toUpperCase() === 'CLOSED' ? 'CLOSED' : 'OPEN';
+        const wsStatus = ['UPCOMING', 'LIVE', 'PAUSED', 'ENDED'].includes((c[7] || '').toUpperCase())
+          ? c[7].toUpperCase()
+          : 'UPCOMING';
+        const qStatus = ['LOCKED', 'ACTIVE', 'CLOSED'].includes((c[8] || '').toUpperCase())
+          ? c[8].toUpperCase()
+          : 'LOCKED';
+        const certStatus = ['AUTO', 'RELEASED', 'HOLD'].includes((c[9] || '').toUpperCase())
+          ? c[9].toUpperCase()
+          : 'AUTO';
+        const existed = Boolean(db.prepare('SELECT 1 FROM events WHERE event_id = ?').get(eventId));
+        ins.run(
+          eventId, c[1], c[2], c[3] || istDateOnly(), c[4] || '', c[5] || 'Satya Kasaudhan',
+          regStatus, wsStatus, qStatus, certStatus, c[10] || now
+        );
+        if (!existed) {
+          const defaultQs = db.prepare("SELECT question_id FROM questions WHERE status = 'ACTIVE' LIMIT 15").all() as Array<{ question_id: string }>;
+          const insEQ = db.prepare("INSERT OR IGNORE INTO event_questions (event_id, question_id, display_order, time_limit, release_status) VALUES (?, ?, ?, 45, 'LOCKED')");
+          defaultQs.forEach((q, idx) => insEQ.run(eventId, q.question_id, idx + 1));
+        }
+        imported++;
+      }
+    });
+    tx();
+  } else if (sheetName === 'Students') {
+    const defaultEv = (db.prepare('SELECT event_id FROM events ORDER BY created_at DESC LIMIT 1').get() as { event_id: string } | undefined)?.event_id || '';
+    const validEvents = new Set(
+      (db.prepare('SELECT event_id FROM events').all() as Array<{ event_id: string }>).map((e) => e.event_id)
+    );
+    const ins = db.prepare(`
+      INSERT INTO students (
+        student_id, event_id, full_name, mobile_number, email, institution,
+        course, semester, city, interested_course, career_interest, knowledge_level,
+        registration_time, privacy_consent, marketing_consent, guardian_consent,
+        guardian_name, recovery_code_hash
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, '', ?)
+      ON CONFLICT(student_id) DO UPDATE SET
+        full_name = excluded.full_name,
+        mobile_number = excluded.mobile_number,
+        email = excluded.email,
+        institution = excluded.institution,
+        course = excluded.course,
+        semester = excluded.semester,
+        city = excluded.city,
+        interested_course = excluded.interested_course,
+        knowledge_level = excluded.knowledge_level
+    `);
+    const now = istNow();
+    const tx = db.transaction(() => {
+      for (let i = 1; i < rows.length; i++) {
+        const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
+        const mob = validateIndianMobile(c[3]);
+        const fullName = c[2];
+        if (!fullName || !mob) continue;
+        const evId = validEvents.has(c[1]) ? c[1] : defaultEv;
+        if (!evId) continue;
+        const sid = c[0] || `MECI-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}${i}`;
+        const existingByMobile = db
+          .prepare('SELECT student_id FROM students WHERE event_id = ? AND mobile_number = ? AND student_id != ?')
+          .get(evId, mob, sid);
+        if (existingByMobile) continue;
+        ins.run(
+          sid, evId, fullName, mob, c[4] || '', c[5] || 'Workshop Institution',
+          c[6] || 'Student', c[7] || 'Current', c[8] || '', c[9] || 'Not Decided',
+          c[10] || 'Beginner', c[11] || now,
+          c[12]?.toUpperCase() === 'NO' ? 0 : 1,
+          c[13]?.toUpperCase() === 'YES' ? 1 : 0,
+          sha256(`${sid}:${crypto.randomInt(100000, 999999)}`)
+        );
+        db.prepare('UPDATE certificates SET student_name = ? WHERE student_id = ?').run(fullName, sid);
+        imported++;
+      }
+    });
+    tx();
+  } else if (sheetName === 'QuizSubmissions') {
+    const validEvents = new Set(
+      (db.prepare('SELECT event_id FROM events').all() as Array<{ event_id: string }>).map((e) => e.event_id)
+    );
+    const validStudents = new Set(
+      (db.prepare('SELECT student_id FROM students').all() as Array<{ student_id: string }>).map((s) => s.student_id)
+    );
+    const ins = db.prepare(`
+      INSERT INTO quiz_submissions (
+        submission_id, student_id, event_id, total_questions, attempted, correct, incorrect, unattempted,
+        obtained_marks, total_marks, percentage, start_time, submission_time, time_taken_seconds,
+        submitted_at_ms, rank_num, performance
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(submission_id) DO UPDATE SET
+        total_questions = excluded.total_questions,
+        attempted = excluded.attempted,
+        correct = excluded.correct,
+        incorrect = excluded.incorrect,
+        unattempted = excluded.unattempted,
+        obtained_marks = excluded.obtained_marks,
+        total_marks = excluded.total_marks,
+        percentage = excluded.percentage,
+        time_taken_seconds = excluded.time_taken_seconds,
+        performance = excluded.performance
+    `);
+    const touchedEvents = new Set<string>();
+    const tx = db.transaction(() => {
+      for (let i = 1; i < rows.length; i++) {
+        const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
+        const subId = c[0];
+        const sid = c[1];
+        const evId = c[2];
+        if (!subId || !sid || !evId || !validEvents.has(evId) || !validStudents.has(sid)) continue;
+        const totalQ = Number(c[3] || 15);
+        const attempted = Number(c[4] || 0);
+        const correct = Number(c[5] || 0);
+        const incorrect = Number(c[6] || 0);
+        const unattempted = Number(c[7] || Math.max(0, totalQ - attempted));
+        const obtained = Number(c[8] || 0);
+        const totalMarks = Number(c[9] || totalQ);
+        const pct = Number(c[10] || (totalMarks > 0 ? Math.round((obtained / totalMarks) * 10000) / 100 : 0));
+        const timeSec = Number(c[13] || 0);
+        const rankNum = c[14] ? Number(c[14]) : null;
+        const perf = c[15] || calculatePerformanceCategory(pct);
+        ins.run(
+          subId, sid, evId, totalQ, attempted, correct, incorrect, unattempted,
+          obtained, totalMarks, pct, c[11] || istNow(), c[12] || istNow(), timeSec,
+          Date.now() + i, Number.isFinite(rankNum as number) ? rankNum : null, perf
+        );
+        touchedEvents.add(evId);
+        imported++;
+      }
+    });
+    tx();
+    touchedEvents.forEach((evId) => recomputeEventRanks(evId));
+  } else if (sheetName === 'Certificates') {
+    const validEvents = new Set(
+      (db.prepare('SELECT event_id FROM events').all() as Array<{ event_id: string }>).map((e) => e.event_id)
+    );
+    const validStudents = new Set(
+      (db.prepare('SELECT student_id FROM students').all() as Array<{ student_id: string }>).map((s) => s.student_id)
+    );
+    const ins = db.prepare(`
+      INSERT INTO certificates (
+        certificate_id, student_id, event_id, student_name, certificate_type,
+        issue_date, verification_token, pdf_file_id, download_request_count,
+        last_download_request, certificate_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(certificate_id) DO UPDATE SET
+        student_name = excluded.student_name,
+        certificate_type = excluded.certificate_type,
+        certificate_status = excluded.certificate_status
+    `);
+    const updOnly = db.prepare(`
+      UPDATE certificates
+      SET student_name = ?, certificate_type = ?, certificate_status = ?
+      WHERE certificate_id = ?
+    `);
+    const tx = db.transaction(() => {
+      for (let i = 1; i < rows.length; i++) {
+        const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
+        if (!c[0] || !c[3]) continue;
+        const status = c[10]?.toUpperCase() === 'REVOKED' ? 'REVOKED' : 'VALID';
+        const certType = c[4] || 'Certificate of Participation';
+        if (validStudents.has(c[1]) && validEvents.has(c[2])) {
+          ins.run(
+            c[0], c[1], c[2], c[3], certType, c[5] || istDateOnly(),
+            c[6] || randomToken(24), c[7] || '', Number(c[8] || 0), c[9] || '', status
+          );
+          imported++;
+        } else {
+          const info = updOnly.run(c[3], certType, status, c[0]);
+          if (info.changes > 0) imported++;
+        }
+      }
+    });
+    tx();
+  } else if (sheetName === 'Questions') {
+    const ins = db.prepare(`
+      INSERT INTO questions (
+        question_id, category, question_en, question_hi,
+        option_a_en, option_a_hi, option_b_en, option_b_hi,
+        option_c_en, option_c_hi, option_d_en, option_d_hi,
+        correct_option, explanation_en, explanation_hi, difficulty, marks, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(question_id) DO UPDATE SET
+        category = excluded.category, question_en = excluded.question_en, question_hi = excluded.question_hi,
+        option_a_en = excluded.option_a_en, option_a_hi = excluded.option_a_hi,
+        option_b_en = excluded.option_b_en, option_b_hi = excluded.option_b_hi,
+        option_c_en = excluded.option_c_en, option_c_hi = excluded.option_c_hi,
+        option_d_en = excluded.option_d_en, option_d_hi = excluded.option_d_hi,
+        correct_option = excluded.correct_option, explanation_en = excluded.explanation_en,
+        explanation_hi = excluded.explanation_hi, difficulty = excluded.difficulty,
+        marks = excluded.marks, status = excluded.status
+    `);
+    const tx = db.transaction(() => {
+      for (let i = 1; i < rows.length; i++) {
+        const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
+        if (c.length < 13 || !['A', 'B', 'C', 'D'].includes(c[12].toUpperCase())) continue;
+        ins.run(
+          c[0] || `QSH-${Date.now()}-${i}`, c[1] || 'General', c[2], c[3] || c[2],
+          c[4], c[5] || c[4], c[6], c[7] || c[6],
+          c[8], c[9] || c[8], c[10], c[11] || c[10],
+          c[12].toUpperCase(), c[13] || '', c[14] || c[13] || '',
+          c[15] || 'Easy', Number(c[16] || 1), c[17] || 'ACTIVE'
+        );
+        imported++;
+      }
+    });
+    tx();
+  } else if (sheetName === 'AdmissionLeads') {
+    const ins = db.prepare(`
+      INSERT OR REPLACE INTO admission_leads (
+        lead_id, student_id, event_id, student_name, mobile, interested_course,
+        demo_class_date, consent_status, lead_status, follow_up_date, remarks, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const now = istNow();
+    const tx = db.transaction(() => {
+      for (let i = 1; i < rows.length; i++) {
+        const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
+        const mob = validateIndianMobile(c[4]);
+        if (!c[3] || !mob) continue;
+        ins.run(
+          c[0] || `LEAD-SH-${Date.now()}-${i}`, c[1] || '', c[2] || '', c[3], mob,
+          c[5] || 'ADCA', c[6] || '', c[7] || 'SHEET_IMPORT', c[8] || 'NEW',
+          c[9] || '', c[10] || '', now
+        );
+        imported++;
+      }
+    });
+    tx();
+  } else if (sheetName === 'LivePolls') {
+    const validEvents = new Set(
+      (db.prepare('SELECT event_id FROM events').all() as Array<{ event_id: string }>).map((e) => e.event_id)
+    );
+    const ins = db.prepare(`
+      INSERT INTO live_polls (poll_id, event_id, poll_question, options_json, status, start_time, end_time)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(poll_id) DO UPDATE SET
+        poll_question = excluded.poll_question,
+        options_json = excluded.options_json,
+        status = excluded.status,
+        end_time = excluded.end_time
+    `);
+    const tx = db.transaction(() => {
+      for (let i = 1; i < rows.length; i++) {
+        const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
+        if (!c[0] || !c[1] || !c[2] || !validEvents.has(c[1])) continue;
+        let optionsJson = c[3] || '[]';
+        try {
+          const parsed = JSON.parse(optionsJson);
+          if (!Array.isArray(parsed)) optionsJson = JSON.stringify([String(parsed)]);
+        } catch {
+          optionsJson = JSON.stringify(optionsJson.split('|').map((s) => s.trim()).filter(Boolean));
+        }
+        const status = c[4]?.toUpperCase() === 'OPEN' ? 'OPEN' : 'CLOSED';
+        ins.run(c[0], c[1], c[2], optionsJson, status, c[5] || istNow(), c[6] || '');
+        imported++;
+      }
+    });
+    tx();
+  } else if (sheetName === 'Settings') {
+    const safeKeys = new Set([
+      'instituteName', 'instituteShortName', 'tagline', 'location', 'directorName', 'directorTitle',
+      'phone', 'whatsapp', 'websiteUrl', 'mapsUrl', 'privacyNotice', 'dataRetentionDays',
+      'defaultEventId', 'featuredCourseName', 'featuredCourseOneTimeFee', 'featuredCourseMonthlyFee',
+      'featuredCourseMonths', 'featuredCourseBenefitsJson', 'coursesCatalogJson',
+    ]);
+    const upsert = db.prepare('INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES (?, ?)');
+    const tx = db.transaction(() => {
+      for (let i = 1; i < rows.length; i++) {
+        const c = (rows[i] || []).map((x: unknown) => String(x ?? '').trim());
+        if (c[0] && safeKeys.has(c[0])) {
+          upsert.run(c[0], c[1] ?? '');
+          imported++;
+        }
+      }
+    });
+    tx();
+  } else {
+    return {
+      ok: false,
+      error: `Sheet import supports: ${ALL_SYNCABLE_TABS.join(', ')}.`,
+    };
+  }
+
+  return { ok: true, imported };
+}
+
+async function pullAllTabsFromGas(): Promise<{
+  importedCounts: Record<string, number>;
+  spreadsheetId?: string;
+  spreadsheetUrl?: string;
+  fetchedAt: string;
+}> {
+  let sheetsMap: Record<string, string[][]> = {};
+  let spreadsheetId: string | undefined;
+  let spreadsheetUrl: string | undefined;
+
+  try {
+    const res = await callGasWebhook<{
+      ok: boolean;
+      spreadsheetId?: string;
+      spreadsheetUrl?: string;
+      sheets?: Record<string, string[][]>;
+      fetchedAt?: string;
+    }>({ action: 'READ_ALL', sheetNames: [...ALL_SYNCABLE_TABS] }, { timeoutMs: 20000 });
+    sheetsMap = res.sheets || {};
+    spreadsheetId = res.spreadsheetId;
+    spreadsheetUrl = res.spreadsheetUrl;
+  } catch {
+    // Fallback for older deployed Code.gs without READ_ALL action
+    for (const tab of ALL_SYNCABLE_TABS) {
+      try {
+        const res = await callGasWebhook<{ ok: boolean; rows?: string[][] }>(
+          { action: 'READ_SHEET', sheetName: tab },
+          { timeoutMs: 8000 }
+        );
+        if (Array.isArray(res.rows)) sheetsMap[tab] = res.rows;
+      } catch {
+        // Ignore unavailable tab
+      }
+    }
+  }
+
+  const importedCounts: Record<string, number> = {};
+  for (const tab of ALL_SYNCABLE_TABS) {
+    const rows = sheetsMap[tab];
+    if (Array.isArray(rows) && rows.length >= 2) {
+      const result = importSheetRowsIntoDb(tab, rows);
+      importedCounts[tab] = result.ok ? result.imported : 0;
+    } else {
+      importedCounts[tab] = 0;
+    }
+  }
+
+  return { importedCounts, spreadsheetId, spreadsheetUrl, fetchedAt: istNow() };
+}
+
+let lastAutoGasPullMs = 0;
+let autoGasPullInFlight = false;
+
+function triggerBackgroundGasAutoPull() {
+  const { webhookUrl } = getGasWebhookConfig();
+  if (!webhookUrl || !isAllowedGasWebhookUrl(webhookUrl)) return;
+  const autoFlag = (
+    db.prepare("SELECT setting_value FROM settings WHERE setting_key = 'googleSheetsAutoPull'").get() as
+      | { setting_value: string }
+      | undefined
+  )?.setting_value;
+  if (autoFlag === '0') return;
+
+  const now = Date.now();
+  if (autoGasPullInFlight || now - lastAutoGasPullMs < 25_000) return;
+  autoGasPullInFlight = true;
+  lastAutoGasPullMs = now;
+  void pullAllTabsFromGas()
+    .catch(() => {
+      // Non-blocking background refresh
+    })
+    .finally(() => {
+      autoGasPullInFlight = false;
+    });
+}
+
 function getBearerToken(req: Request): string {
   const auth = req.headers.authorization || '';
   if (!auth.startsWith('Bearer ')) return '';
@@ -416,6 +816,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/public/bootstrap', (req, res) => {
+  triggerBackgroundGasAutoPull();
   const settings = getPublicSettings();
   const requestedEventId = typeof req.query.eventId === 'string' ? req.query.eventId.trim() : '';
   const defaultEventId = settings.defaultEventId || '';
@@ -581,6 +982,7 @@ app.post('/api/public/recover', rateLimit('recover', 12, 60_000), (req, res) => 
 });
 
 app.get('/api/public/leaderboard', (_req, res) => {
+  triggerBackgroundGasAutoPull();
   const rows = db
     .prepare(
       `SELECT q.student_id, q.event_id, s.full_name, e.institution_name, e.event_name,
@@ -650,6 +1052,7 @@ app.get('/api/public/leaderboard', (_req, res) => {
 });
 
 app.get('/api/public/leaderboard/:eventId', (req, res) => {
+  triggerBackgroundGasAutoPull();
   const eventId = req.params.eventId;
   const event = db.prepare('SELECT * FROM events WHERE event_id = ?').get(eventId) as Record<string, unknown> | undefined;
   if (!event) return res.status(404).json({ error: 'Event not found' });
@@ -1666,7 +2069,7 @@ app.post('/api/admin/events', requireAdmin, (req, res) => {
   const eventName = String(b.eventName || '').trim();
   const institutionName = String(b.institutionName || '').trim();
   const eventDate = String(b.eventDate || istDateOnly()).trim();
-  const duration = String(b.duration || '1 Hour').trim();
+  const duration = String(b.duration ?? '').trim();
   const instructor = String(b.instructor || 'Satya Kasaudhan').trim();
 
   if (!eventId || !eventName || !institutionName) {
@@ -1850,10 +2253,6 @@ app.patch('/api/admin/events/:eventId', requireAdmin, (req, res) => {
 
 app.delete('/api/admin/events/:eventId', requireAdmin, (req, res) => {
   const eventId = req.params.eventId;
-  const total = (db.prepare('SELECT COUNT(*) as c FROM events').get() as { c: number }).c;
-  if (total <= 1) {
-    return res.status(400).json({ error: 'Cannot delete the only remaining workshop event. Create another event first.' });
-  }
   const existing = db.prepare('SELECT event_name FROM events WHERE event_id = ?').get(eventId) as { event_name: string } | undefined;
   if (!existing) return res.status(404).json({ error: 'Event not found.' });
 
@@ -1862,9 +2261,7 @@ app.delete('/api/admin/events/:eventId', requireAdmin, (req, res) => {
     db.prepare('DELETE FROM sessions WHERE event_id = ?').run(eventId);
     db.prepare('DELETE FROM events WHERE event_id = ?').run(eventId);
     const nextEv = db.prepare('SELECT event_id FROM events WHERE is_archived = 0 ORDER BY created_at DESC LIMIT 1').get() as { event_id: string } | undefined;
-    if (nextEv) {
-      db.prepare("UPDATE settings SET setting_value = ? WHERE setting_key = 'defaultEventId' AND setting_value = ?").run(nextEv.event_id, eventId);
-    }
+    db.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('defaultEventId', ?)").run(nextEv?.event_id || '');
   });
   tx();
   void syncDeleteFromGas('Events', 'EventID', eventId);
@@ -2495,7 +2892,7 @@ app.post('/api/admin/gas/sync-all', requireAdmin, async (_req, res) => {
 
 app.post('/api/admin/gas/pull-sheet', requireAdmin, async (req, res) => {
   const sheetName = String(req.body?.sheetName || '').trim();
-  if (!['Events', 'Students', 'Questions', 'QuizSubmissions', 'Certificates', 'AdmissionLeads'].includes(sheetName)) {
+  if (!(ALL_SYNCABLE_TABS as readonly string[]).includes(sheetName)) {
     return res.status(400).json({ error: 'Unsupported sheet tab requested.' });
   }
   try {
@@ -2509,141 +2906,29 @@ app.post('/api/admin/gas/pull-sheet', requireAdmin, async (req, res) => {
   }
 });
 
+// Pull ALL live tabs from Google Sheets via Apps Script and hydrate SQLite in dependency order
+app.post('/api/admin/gas/pull-all', requireAdmin, async (_req, res) => {
+  try {
+    const result = await pullAllTabsFromGas();
+    logActivity('', 'GAS_PULL_ALL', 'ADMIN', JSON.stringify(result.importedCounts));
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to pull live data from Google Sheets.' });
+  }
+});
+
 // Import edited rows back from Google Sheets or Apps Script into SQLite
 app.post('/api/admin/sheets/import-rows', requireAdmin, (req, res) => {
   const { sheetName, rows } = req.body || {};
   if (!Array.isArray(rows) || rows.length < 2) {
     return res.status(400).json({ error: 'Sheet contains no data rows to import.' });
   }
-  let imported = 0;
-
-  if (sheetName === 'Students') {
-    const defaultEv = (db.prepare('SELECT event_id FROM events ORDER BY created_at DESC LIMIT 1').get() as { event_id: string } | undefined)?.event_id || '';
-    const validEvents = new Set(
-      (db.prepare('SELECT event_id FROM events').all() as Array<{ event_id: string }>).map((e) => e.event_id)
-    );
-    const ins = db.prepare(`
-      INSERT INTO students (
-        student_id, event_id, full_name, mobile_number, email, institution,
-        course, semester, city, interested_course, career_interest, knowledge_level,
-        registration_time, privacy_consent, marketing_consent, guardian_consent,
-        guardian_name, recovery_code_hash
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, '', ?)
-      ON CONFLICT(student_id) DO UPDATE SET
-        full_name = excluded.full_name,
-        mobile_number = excluded.mobile_number,
-        email = excluded.email,
-        institution = excluded.institution,
-        course = excluded.course,
-        semester = excluded.semester,
-        city = excluded.city,
-        interested_course = excluded.interested_course,
-        knowledge_level = excluded.knowledge_level
-    `);
-    const now = istNow();
-    const tx = db.transaction(() => {
-      for (let i = 1; i < rows.length; i++) {
-        const c = rows[i].map((x: unknown) => String(x ?? '').trim());
-        const mob = validateIndianMobile(c[3]);
-        const fullName = c[2];
-        if (!fullName || !mob) continue;
-        const evId = validEvents.has(c[1]) ? c[1] : defaultEv;
-        if (!evId) continue;
-        const sid = c[0] || `MECI-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}${i}`;
-        const existingByMobile = db
-          .prepare('SELECT student_id FROM students WHERE event_id = ? AND mobile_number = ? AND student_id != ?')
-          .get(evId, mob, sid);
-        if (existingByMobile) continue;
-        ins.run(
-          sid, evId, fullName, mob, c[4] || '', c[5] || 'Workshop Institution',
-          c[6] || 'Student', c[7] || 'Current', c[8] || '', c[9] || 'Not Decided',
-          c[10] || 'Beginner', c[11] || now,
-          c[12]?.toUpperCase() === 'NO' ? 0 : 1,
-          c[13]?.toUpperCase() === 'YES' ? 1 : 0,
-          sha256(`${sid}:${crypto.randomInt(100000, 999999)}`)
-        );
-        db.prepare('UPDATE certificates SET student_name = ? WHERE student_id = ?').run(fullName, sid);
-        imported++;
-      }
-    });
-    tx();
-  } else if (sheetName === 'Certificates') {
-    const upd = db.prepare(`
-      UPDATE certificates
-      SET student_name = ?, certificate_type = ?, certificate_status = ?
-      WHERE certificate_id = ?
-    `);
-    const tx = db.transaction(() => {
-      for (let i = 1; i < rows.length; i++) {
-        const c = rows[i].map((x: unknown) => String(x ?? '').trim());
-        if (!c[0] || !c[3]) continue;
-        const status = c[10]?.toUpperCase() === 'REVOKED' ? 'REVOKED' : 'VALID';
-        const info = upd.run(c[3], c[4] || 'Certificate of Participation', status, c[0]);
-        if (info.changes > 0) imported++;
-      }
-    });
-    tx();
-  } else if (sheetName === 'Questions') {
-    const ins = db.prepare(`
-      INSERT INTO questions (
-        question_id, category, question_en, question_hi,
-        option_a_en, option_a_hi, option_b_en, option_b_hi,
-        option_c_en, option_c_hi, option_d_en, option_d_hi,
-        correct_option, explanation_en, explanation_hi, difficulty, marks, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(question_id) DO UPDATE SET
-        category = excluded.category, question_en = excluded.question_en, question_hi = excluded.question_hi,
-        option_a_en = excluded.option_a_en, option_a_hi = excluded.option_a_hi,
-        option_b_en = excluded.option_b_en, option_b_hi = excluded.option_b_hi,
-        option_c_en = excluded.option_c_en, option_c_hi = excluded.option_c_hi,
-        option_d_en = excluded.option_d_en, option_d_hi = excluded.option_d_hi,
-        correct_option = excluded.correct_option, explanation_en = excluded.explanation_en,
-        explanation_hi = excluded.explanation_hi, difficulty = excluded.difficulty,
-        marks = excluded.marks, status = excluded.status
-    `);
-    const tx = db.transaction(() => {
-      for (let i = 1; i < rows.length; i++) {
-        const c = rows[i].map((x: unknown) => String(x ?? '').trim());
-        if (c.length < 13 || !['A', 'B', 'C', 'D'].includes(c[12].toUpperCase())) continue;
-        ins.run(
-          c[0] || `QSH-${Date.now()}-${i}`, c[1] || 'General', c[2], c[3] || c[2],
-          c[4], c[5] || c[4], c[6], c[7] || c[6],
-          c[8], c[9] || c[8], c[10], c[11] || c[10],
-          c[12].toUpperCase(), c[13] || '', c[14] || c[13] || '',
-          c[15] || 'Easy', Number(c[16] || 1), c[17] || 'ACTIVE'
-        );
-        imported++;
-      }
-    });
-    tx();
-  } else if (sheetName === 'AdmissionLeads') {
-    const ins = db.prepare(`
-      INSERT OR REPLACE INTO admission_leads (
-        lead_id, student_id, event_id, student_name, mobile, interested_course,
-        demo_class_date, consent_status, lead_status, follow_up_date, remarks, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    const now = istNow();
-    const tx = db.transaction(() => {
-      for (let i = 1; i < rows.length; i++) {
-        const c = rows[i].map((x: unknown) => String(x ?? '').trim());
-        const mob = validateIndianMobile(c[4]);
-        if (!c[3] || !mob) continue;
-        ins.run(
-          c[0] || `LEAD-SH-${Date.now()}-${i}`, c[1] || '', c[2] || '', c[3], mob,
-          c[5] || 'ADCA', c[6] || '', c[7] || 'SHEET_IMPORT', c[8] || 'NEW',
-          c[9] || '', c[10] || '', now
-        );
-        imported++;
-      }
-    });
-    tx();
-  } else {
-    return res.status(400).json({ error: 'Sheet import supports Students, Certificates, Questions, and AdmissionLeads tabs.' });
+  const result = importSheetRowsIntoDb(String(sheetName || ''), rows);
+  if (!result.ok) {
+    return res.status(400).json({ error: result.error });
   }
-
-  logActivity('', 'SHEETS_IMPORT', 'ADMIN', `${sheetName}: ${imported} rows imported`);
-  res.json({ ok: true, imported });
+  logActivity('', 'SHEETS_IMPORT', 'ADMIN', `${sheetName}: ${result.imported} rows imported`);
+  res.json({ ok: true, imported: result.imported });
 });
 
 // Demo Data Management (5 sample institutions — load or clear anytime without affecting real workshops)
@@ -2680,7 +2965,7 @@ app.put('/api/admin/settings', requireAdmin, (req, res) => {
     'instituteName', 'instituteShortName', 'tagline', 'location', 'directorName', 'directorTitle',
     'phone', 'whatsapp', 'websiteUrl', 'mapsUrl', 'logoDataUrl', 'directorPhotoDataUrl', 'signatureDataUrl', 'sealDataUrl',
     'privacyNotice', 'dataRetentionDays', 'defaultEventId', 'gasWebhookUrl', 'gasWebhookSecret',
-    'googleSpreadsheetId', 'googleSpreadsheetUrl',
+    'googleSpreadsheetId', 'googleSpreadsheetUrl', 'googleSheetsAutoPull',
     'featuredCourseName', 'featuredCourseOneTimeFee', 'featuredCourseMonthlyFee',
     'featuredCourseMonths', 'featuredCourseBenefitsJson', 'coursesCatalogJson',
   ]);
@@ -2731,8 +3016,15 @@ app.put('/api/admin/settings', requireAdmin, (req, res) => {
     }
   });
   tx();
+  const updatedSettings = getAllSettings();
+  // Mirror key non-secret settings to Google Sheets Settings tab if GAS is connected
+  for (const [k, v] of Object.entries(incoming)) {
+    if (allowedKeys.has(k) && !k.endsWith('DataUrl') && k !== 'gasWebhookSecret') {
+      void syncUpsertToGas('Settings', 'SettingKey', k, [k, String(v ?? '')]);
+    }
+  }
   logActivity('', 'SETTINGS_UPDATED', 'ADMIN', 'Institute configuration updated');
-  res.json({ ok: true, settings: getAllSettings() });
+  res.json({ ok: true, settings: updatedSettings });
 });
 
 // Exports (CSV, JSON Backup, Google Apps Script ZIP Bundle, Retention Purge)

@@ -252,3 +252,25 @@ export async function readTabFromGoogleSheet(
   );
   return res.values || [];
 }
+
+/** Batch-reads live rows from multiple tabs in one Google Sheets API v4 request */
+export async function readAllTabsFromGoogleSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  tabNames: string[]
+): Promise<Record<string, string[][]>> {
+  if (tabNames.length === 0) return {};
+  const params = tabNames.map((t) => `ranges=${encodeURIComponent(`'${t}'!A1:Z500`)}`).join('&');
+  const res = await sheetsFetch<{
+    valueRanges?: Array<{ range?: string; values?: string[][] }>;
+  }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${params}`,
+    accessToken
+  );
+  const out: Record<string, string[][]> = {};
+  const ranges = res.valueRanges || [];
+  tabNames.forEach((tab, idx) => {
+    out[tab] = ranges[idx]?.values || [];
+  });
+  return out;
+}

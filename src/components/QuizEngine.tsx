@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   Bookmark,
@@ -6,11 +7,20 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Volume2,
+  VolumeX,
   WifiOff,
 } from 'lucide-react';
 import { Lang, QuizQuestionClient } from '../types';
 import { t } from '../i18n';
 import { apiRequest, ApiError } from '../utils/api';
+import {
+  playOptionSelect,
+  playQuestionSubmit,
+  playQuizSubmitted,
+  triggerHaptic,
+  useSoundEnabled,
+} from '../utils/soundHaptics';
 
 interface QuizStartPayload {
   attemptId: string;
@@ -54,6 +64,7 @@ export function QuizEngine({
   const [submitting, setSubmitting] = useState(false);
   const [offlineNotice, setOfflineNotice] = useState(false);
   const [error, setError] = useState('');
+  const [soundEnabled, setSoundEnabled] = useSoundEnabled();
 
   const clockOffsetRef = useRef(0);
   const idempotencyKeyRef = useRef(`sub-${eventId}-${studentId}-${Date.now()}`);
@@ -163,6 +174,7 @@ export function QuizEngine({
       } catch {
         // ignore
       }
+      playQuizSubmitted();
       onSubmitted();
     } catch (err) {
       setError(
@@ -239,6 +251,7 @@ export function QuizEngine({
 
   const selectOption = (optKey: string) => {
     if (!currentQ) return;
+    playOptionSelect();
     const next = { ...answers, [currentQ.questionId]: optKey };
     setAnswers(next);
     syncSave(next, markedReview);
@@ -246,6 +259,7 @@ export function QuizEngine({
 
   const toggleMarkReview = () => {
     if (!currentQ) return;
+    triggerHaptic(10);
     const next = isMarked
       ? markedReview.filter((id) => id !== currentQ.questionId)
       : [...markedReview, currentQ.questionId];
@@ -253,11 +267,20 @@ export function QuizEngine({
     syncSave(answers, next);
   };
 
+  const handleNextQuestion = () => {
+    if (currentQ && answers[currentQ.questionId]) {
+      playQuestionSubmit();
+    } else {
+      triggerHaptic(8);
+    }
+    setCurrentIndex((i) => Math.min(totalQ - 1, i + 1));
+  };
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-12">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-12">
       {/* Compact Sticky Exam Bar (under 15% mobile height) */}
-      <header className="sticky top-0 z-30 bg-white dark:bg-[#16161B] border-b border-slate-200 dark:border-zinc-800">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#16161B]/95 backdrop-blur border-b border-slate-200 dark:border-zinc-800">
+        <div className="w-full max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
           <div className="text-xs sm:text-sm font-bold tabular-nums whitespace-nowrap">
             Q {currentIndex + 1} / {totalQ}
             <span className="text-slate-400 mx-1.5">·</span>
@@ -266,7 +289,7 @@ export function QuizEngine({
 
           <div className="flex items-center gap-2 sm:gap-3">
             <div
-              className={`px-2.5 py-1 rounded-md font-mono text-xs sm:text-sm font-bold tabular-nums inline-flex items-center gap-1.5 border ${
+              className={`px-2.5 py-1 rounded-md font-mono text-xs sm:text-sm font-bold tabular-nums inline-flex items-center gap-1.5 border transition-colors ${
                 remainingTotalSec <= 60
                   ? 'border-[#DC2626] bg-red-50 dark:bg-red-950/50 text-[#DC2626]'
                   : 'border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014]'
@@ -278,30 +301,51 @@ export function QuizEngine({
             </div>
 
             <button
+              type="button"
+              onClick={() => {
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                if (next) playOptionSelect();
+              }}
+              aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              title={soundEnabled ? 'Sound Effects: ON' : 'Sound Effects: OFF'}
+              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[34px] hover:border-[#DC2626] transition-colors"
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4 text-[#DC2626]" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+            </button>
+
+            <button
               onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-              className="px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[34px] whitespace-nowrap"
+              className="px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[34px] whitespace-nowrap hover:border-[#DC2626] transition-colors"
             >
               {lang === 'en' ? 'हिंदी' : 'EN'}
             </button>
 
-            <button
-              onClick={() => setShowConfirm(true)}
-              className="px-3.5 py-1.5 bg-[#DC2626] hover:bg-red-700 text-white text-xs sm:text-sm font-bold rounded-lg whitespace-nowrap min-h-[36px]"
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.97 }}
+              onClick={() => {
+                triggerHaptic(12);
+                setShowConfirm(true);
+              }}
+              className="px-3.5 py-1.5 bg-[#DC2626] hover:bg-red-700 text-white text-xs sm:text-sm font-bold rounded-lg whitespace-nowrap min-h-[36px] transition-colors"
             >
               {t(lang, 'submitQuiz')}
-            </button>
+            </motion.button>
           </div>
         </div>
         {/* Progress bar */}
-        <div className="h-1 bg-slate-200 dark:bg-zinc-800 w-full">
-          <div
-            className="h-full bg-[#DC2626] transition-transform origin-left"
-            style={{ transform: `scaleX(${progressPct / 100})` }}
+        <div className="h-1 bg-slate-200 dark:bg-zinc-800 w-full overflow-hidden">
+          <motion.div
+            className="h-full bg-[#DC2626] origin-left"
+            initial={false}
+            animate={{ scaleX: progressPct / 100 }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
           />
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 space-y-5">
+      <main className="w-full max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-5">
         {offlineNotice && (
           <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs font-medium text-amber-900 dark:text-amber-200 flex items-center gap-2">
             <WifiOff className="w-4 h-4 shrink-0" />
@@ -318,81 +362,94 @@ export function QuizEngine({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Question Area */}
           {currentQ && (
-            <section className="lg:col-span-8 bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 sm:p-7 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-zinc-400">
-                <div>
-                  <span className="font-semibold text-[#DC2626]">{currentQ.category}</span>
-                  <span className="mx-1.5">·</span>
-                  <span>{currentQ.marks} Mark</span>
-                  {payload.negativeMarking > 0 && (
-                    <>
+            <section className="lg:col-span-8 bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 sm:p-7 shadow-sm space-y-6">
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={currentQ.questionId}
+                  initial={{ opacity: 0, x: 14 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -14 }}
+                  transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                  className="space-y-6"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-zinc-400">
+                    <div>
+                      <span className="font-semibold text-[#DC2626]">{currentQ.category}</span>
                       <span className="mx-1.5">·</span>
-                      <span>-{payload.negativeMarking} Negative</span>
-                    </>
-                  )}
-                </div>
-                <span className="font-mono tabular-nums">
-                  Question Timer: {formatTimer(remainingQuestionSec)}
-                </span>
-              </div>
+                      <span>{currentQ.marks} Mark</span>
+                      {payload.negativeMarking > 0 && (
+                        <>
+                          <span className="mx-1.5">·</span>
+                          <span>-{payload.negativeMarking} Negative</span>
+                        </>
+                      )}
+                    </div>
+                    <span className="font-mono tabular-nums">
+                      Question Timer: {formatTimer(remainingQuestionSec)}
+                    </span>
+                  </div>
 
-              <div className="space-y-2">
-                <h1 className="text-lg sm:text-xl font-bold leading-snug text-[#101014] dark:text-white">
-                  {lang === 'hi' ? currentQ.questionHi : currentQ.questionEn}
-                </h1>
-                <p className="text-sm text-slate-500 dark:text-zinc-400 leading-relaxed">
-                  {lang === 'hi' ? currentQ.questionEn : currentQ.questionHi}
-                </p>
-              </div>
+                  <div className="space-y-2">
+                    <h1 className="text-lg sm:text-xl font-bold leading-snug text-[#101014] dark:text-white">
+                      {lang === 'hi' ? currentQ.questionHi : currentQ.questionEn}
+                    </h1>
+                    <p className="text-sm text-slate-500 dark:text-zinc-400 leading-relaxed">
+                      {lang === 'hi' ? currentQ.questionEn : currentQ.questionHi}
+                    </p>
+                  </div>
 
-              <div className="space-y-3">
-                {currentQ.options.map((opt, idx) => {
-                  const displayLetter = ['A', 'B', 'C', 'D'][idx] || opt.key;
-                  const isSelected = answers[currentQ.questionId] === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => selectOption(opt.key)}
-                      className={`w-full p-4 rounded-xl border text-left transition-colors flex items-start gap-3.5 min-h-[56px] ${
-                        isSelected
-                          ? 'border-[#DC2626] bg-red-50/80 dark:bg-red-950/40 text-[#101014] dark:text-white'
-                          : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400 bg-slate-50/50 dark:bg-[#131318]'
-                      }`}
-                    >
-                      <span
-                        className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
-                          isSelected
-                            ? 'bg-[#DC2626] text-white'
-                            : 'bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300'
-                        }`}
-                      >
-                        {displayLetter}
-                      </span>
-                      <div className="space-y-0.5">
-                        <p className="text-sm sm:text-base font-semibold leading-snug">
-                          {lang === 'hi' ? opt.hi : opt.en}
-                        </p>
-                        {opt.en !== opt.hi && (
-                          <p className="text-xs text-slate-500 dark:text-zinc-400">
-                            {lang === 'hi' ? opt.en : opt.hi}
-                          </p>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                  <div className="space-y-3">
+                    {currentQ.options.map((opt, idx) => {
+                      const displayLetter = ['A', 'B', 'C', 'D'][idx] || opt.key;
+                      const isSelected = answers[currentQ.questionId] === opt.key;
+                      return (
+                        <motion.button
+                          key={opt.key}
+                          whileHover={{ x: 2 }}
+                          whileTap={{ scale: 0.99 }}
+                          type="button"
+                          onClick={() => selectOption(opt.key)}
+                          className={`w-full p-4 rounded-xl border text-left transition-colors flex items-start gap-3.5 min-h-[56px] ${
+                            isSelected
+                              ? 'border-[#DC2626] bg-red-50/80 dark:bg-red-950/40 text-[#101014] dark:text-white'
+                              : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400 bg-slate-50/50 dark:bg-[#131318]'
+                          }`}
+                        >
+                          <span
+                            className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
+                              isSelected
+                                ? 'bg-[#DC2626] text-white'
+                                : 'bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300'
+                            }`}
+                          >
+                            {displayLetter}
+                          </span>
+                          <div className="space-y-0.5">
+                            <p className="text-sm sm:text-base font-semibold leading-snug">
+                              {lang === 'hi' ? opt.hi : opt.en}
+                            </p>
+                            {opt.en !== opt.hi && (
+                              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                                {lang === 'hi' ? opt.en : opt.hi}
+                              </p>
+                            )}
+                          </div>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                </motion.div>
+              </AnimatePresence>
 
               {/* Navigation Controls */}
               <div className="pt-4 border-t border-slate-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={toggleMarkReview}
-                  className={`px-3.5 py-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 min-h-[42px] ${
+                  className={`px-3.5 py-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 min-h-[42px] transition-colors ${
                     isMarked
                       ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
-                      : 'border-slate-300 dark:border-zinc-700 text-slate-600 dark:text-zinc-300'
+                      : 'border-slate-300 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:border-amber-500'
                   }`}
                 >
                   <Bookmark className="w-4 h-4" />
@@ -404,30 +461,37 @@ export function QuizEngine({
                     type="button"
                     disabled={currentIndex === 0}
                     onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-                    className="px-4 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 disabled:opacity-40 text-sm font-semibold inline-flex items-center gap-1 min-h-[44px]"
+                    className="px-4 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 disabled:opacity-40 text-sm font-semibold inline-flex items-center gap-1 min-h-[44px] hover:border-slate-500 transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4" />
                     <span>{t(lang, 'previous')}</span>
                   </button>
 
                   {currentIndex < totalQ - 1 ? (
-                    <button
+                    <motion.button
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.98 }}
                       type="button"
-                      onClick={() => setCurrentIndex((i) => Math.min(totalQ - 1, i + 1))}
+                      onClick={handleNextQuestion}
                       className="px-5 py-2.5 rounded-lg bg-[#101014] dark:bg-white text-white dark:text-[#101014] text-sm font-bold inline-flex items-center gap-1 min-h-[44px]"
                     >
                       <span>{t(lang, 'next')}</span>
                       <ChevronRight className="w-4 h-4" />
-                    </button>
+                    </motion.button>
                   ) : (
-                    <button
+                    <motion.button
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.98 }}
                       type="button"
-                      onClick={() => setShowConfirm(true)}
+                      onClick={() => {
+                        if (currentQ && answers[currentQ.questionId]) playQuestionSubmit();
+                        setShowConfirm(true);
+                      }}
                       className="px-5 py-2.5 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white text-sm font-bold inline-flex items-center gap-1.5 min-h-[44px]"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>{t(lang, 'submitQuiz')}</span>
-                    </button>
+                    </motion.button>
                   )}
                 </div>
               </div>
@@ -435,7 +499,7 @@ export function QuizEngine({
           )}
 
           {/* Question Palette Sidebar */}
-          <aside className="lg:col-span-4 bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 space-y-4">
+          <aside className="lg:col-span-4 bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 shadow-sm space-y-4">
             <h2 className="text-sm font-bold">{t(lang, 'questionPalette')}</h2>
             <div className="grid grid-cols-5 gap-2">
               {payload.questions.map((q, idx) => {
@@ -443,8 +507,10 @@ export function QuizEngine({
                 const isReview = markedReview.includes(q.questionId);
                 const isActive = idx === currentIndex;
                 return (
-                  <button
+                  <motion.button
                     key={q.questionId}
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.94 }}
                     type="button"
                     onClick={() => setCurrentIndex(idx)}
                     className={`h-10 rounded-lg font-mono text-xs font-bold tabular-nums border transition-colors ${
@@ -460,7 +526,7 @@ export function QuizEngine({
                     }`}
                   >
                     {idx + 1}
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -483,35 +549,50 @@ export function QuizEngine({
       </main>
 
       {/* Submission Confirmation Modal */}
-      {showConfirm && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
-            <h2 className="text-lg font-extrabold">Confirm Quiz Submission</h2>
-            <p className="text-sm text-slate-600 dark:text-zinc-400">
-              You have answered <strong>{attemptedCount}</strong> out of <strong>{totalQ}</strong> questions
-              {totalQ - attemptedCount > 0 ? ` (${totalQ - attemptedCount} unattempted)` : ''}. Only one attempt is allowed per workshop.
-            </p>
-            <div className="flex gap-3 pt-2">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => setShowConfirm(false)}
-                className="flex-1 py-3 rounded-xl border border-slate-300 dark:border-zinc-700 text-sm font-semibold min-h-[44px]"
-              >
-                Review Answers
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={handleFinalSubmit}
-                className="flex-1 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-sm font-bold min-h-[44px]"
-              >
-                {submitting ? 'Scoring...' : 'Submit Final Quiz'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {showConfirm && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 16 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="max-w-md w-full bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 shadow-xl space-y-4"
+            >
+              <h2 className="text-lg font-extrabold">Confirm Quiz Submission</h2>
+              <p className="text-sm text-slate-600 dark:text-zinc-400">
+                You have answered <strong>{attemptedCount}</strong> out of <strong>{totalQ}</strong> questions
+                {totalQ - attemptedCount > 0 ? ` (${totalQ - attemptedCount} unattempted)` : ''}. Only one attempt is allowed per workshop.
+              </p>
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => setShowConfirm(false)}
+                  className="flex-1 py-3 rounded-xl border border-slate-300 dark:border-zinc-700 text-sm font-semibold min-h-[44px]"
+                >
+                  Review Answers
+                </button>
+                <motion.button
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleFinalSubmit}
+                  className="flex-1 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-sm font-bold min-h-[44px]"
+                >
+                  {submitting ? 'Scoring...' : 'Submit Final Quiz'}
+                </motion.button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

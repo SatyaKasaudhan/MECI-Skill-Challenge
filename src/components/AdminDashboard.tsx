@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import QRCode from 'qrcode';
 import {
   Award,
@@ -113,7 +114,7 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
     eventName: 'AI, Digital Skills & Future Career Opportunities',
     institutionName: '',
     eventDate: new Date().toISOString().slice(0, 10),
-    duration: '1 Hour',
+    duration: '',
     instructor: 'Satya Kasaudhan',
     minorConsentRequired: false,
   });
@@ -916,7 +917,7 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
           </div>
         </header>
 
-        <main className="p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+        <main className="p-4 sm:p-6 lg:px-8 max-w-[1440px] w-full mx-auto space-y-6">
           {notice && (
             <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
               {notice}
@@ -944,16 +945,20 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                   { label: 'Admission Enquiries', value: kpis.admissionEnquiries ?? 0 },
                   { label: 'Demo Class Bookings', value: kpis.demoBookings ?? 0 },
                   { label: 'Admission Conversions', value: kpis.admissionConversions ?? 0 },
-                ].map((stat) => (
-                  <div
+                ].map((stat, idx) => (
+                  <motion.div
                     key={stat.label}
-                    className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-4"
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.3, delay: idx * 0.03 }}
+                    whileHover={{ y: -2 }}
+                    className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-4 shadow-xs"
                   >
                     <p className="text-xs text-slate-500 dark:text-zinc-400">{stat.label}</p>
                     <p className="mt-1.5 font-mono text-2xl font-extrabold tabular-nums text-[#101014] dark:text-white">
                       {stat.value}
                     </p>
-                  </div>
+                  </motion.div>
                 ))}
               </div>
 
@@ -1027,7 +1032,7 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                     className="h-10 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014] text-sm"
                   />
                   <input
-                    placeholder="Duration (e.g., 1 Hour)"
+                    placeholder="Duration (Optional — e.g., 45 Mins, 2 Hours)"
                     value={newEv.duration}
                     onChange={(e) => setNewEv({ ...newEv, duration: e.target.value })}
                     className="h-10 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014] text-sm"
@@ -1058,64 +1063,15 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                 </div>
               </form>
 
-              {/* Demo Data Manager (5 sample institutions — cleanly removable anytime) */}
-              <div className="bg-slate-50 dark:bg-[#14141A] border border-slate-200 dark:border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-xs">
-                  <p className="font-bold text-[#101014] dark:text-white">
-                    Sample Multi-Institution Demo Data ({events.filter((e) => e.event_id.startsWith('DEMO-')).length} / 5 loaded)
-                  </p>
-                  <p className="text-slate-500 dark:text-zinc-400">
-                    Test registrations, quizzes, certificates, polls, and leads across 5 sample institutions — clear anytime without affecting your real workshops.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const res = await apiRequest<{ eventsSeeded: number; studentsSeeded: number; certificatesSeeded: number }>(
-                          '/api/admin/demo/seed',
-                          { method: 'POST', token: adminToken }
-                        );
-                        await loadCoreData();
-                        flash(`Loaded ${res.eventsSeeded} demo institutions (${res.studentsSeeded} students, ${res.certificatesSeeded} certificates).`);
-                      } catch (err) {
-                        setErrorMsg(err instanceof Error ? err.message : 'Unable to seed demo data.');
-                      }
-                    }}
-                    className="px-3.5 py-2 border border-slate-300 dark:border-zinc-700 bg-white dark:bg-[#18181E] rounded-lg text-xs font-semibold"
-                  >
-                    Reload 5 Demo Institutions
-                  </button>
-                  {events.some((e) => e.event_id.startsWith('DEMO-')) && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfirmDialog({
-                          title: 'Clear All 5 Demo Institutions?',
-                          message:
-                            'This removes only the DEMO-* sample institutions and their demo students, quiz results, certificates, polls, and leads. Your own real workshops remain untouched.',
-                          confirmLabel: 'Clear Demo Data',
-                          danger: true,
-                          onConfirm: async () => {
-                            const res = await apiRequest<{ removedEvents: number }>('/api/admin/demo/clear', {
-                              method: 'POST',
-                              token: adminToken,
-                            });
-                            await loadCoreData();
-                            flash(`Removed ${res.removedEvents} demo institution event(s).`);
-                          },
-                        })
-                      }
-                      className="px-3.5 py-2 border border-red-300 text-[#DC2626] rounded-lg text-xs font-bold"
-                    >
-                      Clear Demo Data
-                    </button>
-                  )}
-                </div>
-              </div>
-
               <div className="space-y-3">
+                {events.length === 0 && (
+                  <div className="bg-white dark:bg-[#18181E] border border-dashed border-slate-300 dark:border-zinc-700 rounded-xl p-8 text-center space-y-2">
+                    <p className="text-sm font-bold text-[#101014] dark:text-white">No Workshop Events Yet</p>
+                    <p className="text-xs text-slate-500 dark:text-zinc-400 max-w-md mx-auto">
+                      Create your first workshop above — or pull your existing live events from Google Sheets in the Google Sheets &amp; Reports tab.
+                    </p>
+                  </div>
+                )}
                 {events.map((ev) => (
                   <div
                     key={ev.event_id}
@@ -1126,8 +1082,12 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                         <span className="font-mono font-bold text-[#DC2626]">{ev.event_id}</span>
                         <span>·</span>
                         <span>{ev.event_date}</span>
-                        <span>·</span>
-                        <span>{ev.duration}</span>
+                        {ev.duration && ev.duration.trim().length > 0 && (
+                          <>
+                            <span>·</span>
+                            <span>{ev.duration}</span>
+                          </>
+                        )}
                         <span>·</span>
                         <span>{ev.student_count ?? 0} Registered · {ev.submission_count ?? 0} Submitted</span>
                         {ev.is_archived === 1 && <span className="text-amber-600 font-bold">· ARCHIVED</span>}

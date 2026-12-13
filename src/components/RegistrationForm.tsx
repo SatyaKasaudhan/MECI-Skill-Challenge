@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, CheckCircle2, Copy, Shield, UserCheck } from 'lucide-react';
 import { Lang, PublicSettings, WorkshopEvent } from '../types';
 import { COURSES_LIST, KNOWLEDGE_LEVELS, t } from '../i18n';
@@ -135,13 +136,16 @@ export function RegistrationForm({
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
+  const stepOrder = ['FORM', 'CONFIRM_NAME', 'SUCCESS'] as const;
+  const activeStepIdx = stepOrder.indexOf(step);
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-16">
-      <header className="bg-white dark:bg-[#16161B] border-b border-slate-200 dark:border-zinc-800">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-16">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#16161B]/95 backdrop-blur border-b border-slate-200 dark:border-zinc-800">
+        <div className="w-full max-w-[1040px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <button
             onClick={onBack}
-            className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-zinc-300 hover:text-[#DC2626] min-h-[40px]"
+            className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-zinc-300 hover:text-[#DC2626] min-h-[40px] transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
@@ -154,37 +158,75 @@ export function RegistrationForm({
 
           <button
             onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-            className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px]"
+            className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
           >
             {lang === 'en' ? 'हिंदी' : 'English'}
           </button>
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 pt-8">
-        <div className="mb-6">
-          <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-            {event.event_id} · {event.institution_name}
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mt-1">
-            {t(lang, 'regTitle')}
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-zinc-400 mt-1">{t(lang, 'regSub')}</p>
-        </div>
-
-        {error && (
-          <div
-            role="alert"
-            className="mb-6 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-sm font-medium text-[#DC2626] dark:text-red-300"
-          >
-            {error}
+      <main className="w-full max-w-[960px] mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.35 }}
+          className="mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4"
+        >
+          <div>
+            <p className="text-xs font-mono font-semibold text-[#DC2626]">
+              {event.event_id} · {event.institution_name}
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mt-1">
+              {t(lang, 'regTitle')}
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-zinc-400 mt-1">{t(lang, 'regSub')}</p>
           </div>
-        )}
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            {[
+              lang === 'hi' ? '1. विवरण' : '1. Details',
+              lang === 'hi' ? '2. पुष्टि' : '2. Confirm',
+              lang === 'hi' ? '3. पूर्ण' : '3. Done',
+            ].map((label, idx) => (
+              <span
+                key={label}
+                className={`px-2.5 py-1 rounded-md border transition-colors ${
+                  idx === activeStepIdx
+                    ? 'border-[#DC2626] bg-[#DC2626] text-white'
+                    : idx < activeStepIdx
+                    ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-zinc-800 text-slate-400 dark:text-zinc-500'
+                }`}
+              >
+                {label}
+              </span>
+            ))}
+          </div>
+        </motion.div>
 
+        <AnimatePresence>
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              role="alert"
+              className="mb-6 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-sm font-medium text-[#DC2626] dark:text-red-300"
+            >
+              {error}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence mode="wait">
         {step === 'FORM' && (
-          <form
+          <motion.form
+            key="step-form"
+            initial={{ opacity: 0, x: -16 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 16 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
             onSubmit={handleReviewName}
-            className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 sm:p-8 space-y-6"
+            className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 sm:p-8 shadow-sm space-y-6"
           >
             <div className="space-y-4">
               <h2 className="text-base font-bold border-b border-slate-100 dark:border-zinc-800 pb-2">
@@ -390,18 +432,27 @@ export function RegistrationForm({
               </label>
             </div>
 
-            <button
+            <motion.button
+              whileHover={{ scale: 1.01 }}
+              whileTap={{ scale: 0.99 }}
               type="submit"
               className="w-full py-4 bg-[#DC2626] hover:bg-red-700 text-white font-bold text-base rounded-xl transition-colors min-h-[52px]"
             >
               {t(lang, 'reviewNameBtn')}
-            </button>
-          </form>
+            </motion.button>
+          </motion.form>
         )}
 
         {/* Step 2: Certificate Name Confirmation */}
         {step === 'CONFIRM_NAME' && (
-          <div className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-6">
+          <motion.div
+            key="step-confirm"
+            initial={{ opacity: 0, x: 20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: -20 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 shadow-sm space-y-6"
+          >
             <div className="flex items-center gap-3">
               <UserCheck className="w-7 h-7 text-[#DC2626]" />
               <div>
@@ -414,40 +465,59 @@ export function RegistrationForm({
               </div>
             </div>
 
-            <div className="p-6 rounded-xl bg-[#FFFDF8] dark:bg-[#101014] border-2 border-[#D4AF37] text-center">
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ delay: 0.1, duration: 0.3 }}
+              className="p-6 rounded-xl bg-[#FFFDF8] dark:bg-[#101014] border-2 border-[#D4AF37] text-center"
+            >
               <p className="text-xs text-slate-500 dark:text-zinc-400">Name on Certificate</p>
               <p className="font-serif text-2xl sm:text-3xl font-bold text-[#DC2626] mt-1">{fullName.trim()}</p>
               <p className="text-xs text-slate-600 dark:text-zinc-400 mt-3">
                 {course} ({semester}) · {institution} · +91 {mobileNumber}
               </p>
-            </div>
+            </motion.div>
 
             <div className="flex flex-col sm:flex-row gap-3">
               <button
                 type="button"
                 onClick={() => setStep('FORM')}
-                className="flex-1 py-3.5 border border-slate-300 dark:border-zinc-700 rounded-xl font-semibold text-sm min-h-[48px]"
+                className="flex-1 py-3.5 border border-slate-300 dark:border-zinc-700 rounded-xl font-semibold text-sm min-h-[48px] hover:border-slate-500 transition-colors"
               >
                 {t(lang, 'editDetails')}
               </button>
-              <button
+              <motion.button
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.99 }}
                 type="button"
                 disabled={loading}
                 onClick={handleFinalSubmit}
-                className="flex-1 py-3.5 bg-[#DC2626] hover:bg-red-700 disabled:opacity-50 text-white rounded-xl font-bold text-sm min-h-[48px]"
+                className="flex-1 py-3.5 bg-[#DC2626] hover:bg-red-700 disabled:opacity-50 text-white rounded-xl font-bold text-sm min-h-[48px] transition-colors"
               >
                 {loading ? 'Submitting...' : t(lang, 'confirmSubmitBtn')}
-              </button>
+              </motion.button>
             </div>
-          </div>
+          </motion.div>
         )}
 
         {/* Step 3: Registration Success Screen */}
         {step === 'SUCCESS' && successData && (
-          <div className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 text-center space-y-6">
-            <div className="flex justify-center">
-              <CheckCircle2 className="w-14 h-14 text-emerald-600" />
-            </div>
+          <motion.div
+            key="step-success"
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.96 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+            className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 shadow-sm text-center space-y-6"
+          >
+            <motion.div
+              initial={{ scale: 0.5, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 18 }}
+              className="flex justify-center"
+            >
+              <CheckCircle2 className="w-16 h-16 text-emerald-600" />
+            </motion.div>
             <div>
               <h2 className="text-2xl font-extrabold">
                 {lang === 'hi' ? 'पंजीकरण सफल रहा!' : 'Registration Successful!'}
@@ -480,12 +550,14 @@ export function RegistrationForm({
               <button
                 type="button"
                 onClick={copyRecovery}
-                className="px-5 py-3 border border-slate-300 dark:border-zinc-700 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 min-h-[46px]"
+                className="px-5 py-3 border border-slate-300 dark:border-zinc-700 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 min-h-[46px] hover:border-slate-500 transition-colors"
               >
                 <Copy className="w-4 h-4" />
                 <span>{copiedCode ? 'Copied!' : 'Copy ID & Code'}</span>
               </button>
-              <button
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
                 type="button"
                 onClick={() =>
                   onRegistered({
@@ -495,13 +567,14 @@ export function RegistrationForm({
                     token: successData.token,
                   })
                 }
-                className="px-7 py-3 bg-[#DC2626] hover:bg-red-700 text-white rounded-xl text-sm font-bold min-h-[46px]"
+                className="px-7 py-3 bg-[#DC2626] hover:bg-red-700 text-white rounded-xl text-sm font-bold min-h-[46px] transition-colors"
               >
                 Continue to Participant Dashboard
-              </button>
+              </motion.button>
             </div>
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
       </main>
     </div>
   );

@@ -34,23 +34,7 @@ function setupDatabase() {
     }
   });
 
-  // Seed an editable sample workshop event only if Events sheet has no rows yet
-  const evSheet = ss.getSheetByName(CONFIG.SHEETS.EVENTS);
-  if (evSheet.getLastRow() < 2) {
-    evSheet.appendRow([
-      'MECI-2026-001',
-      'AI, Digital Skills & Future Career Opportunities',
-      'Host Institution Name (Update in Admin)',
-      Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd'),
-      '1 Hour',
-      'Satya Kasaudhan',
-      'OPEN',
-      'LIVE',
-      'LOCKED',
-      'AUTO',
-      istNow_(),
-    ]);
-  }
+  // Events sheet starts clean; create workshops dynamically from the MECI Admin Console or directly in this sheet.
 
   // Seed default settings
   const setSheet = ss.getSheetByName(CONFIG.SHEETS.SETTINGS);

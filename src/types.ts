@@ -22,6 +22,7 @@ export interface PublicSettings {
   gasWebhookSecretConfigured?: string;
   googleSpreadsheetId?: string;
   googleSpreadsheetUrl?: string;
+  googleSheetsAutoPull?: string;
   featuredCourseName: string;
   featuredCourseOneTimeFee: string;
   featuredCourseMonthlyFee: string;

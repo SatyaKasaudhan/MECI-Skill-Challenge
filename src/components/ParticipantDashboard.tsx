@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Award,
   BarChart3,
@@ -8,11 +9,22 @@ import {
   LogOut,
   Play,
   RefreshCw,
+  Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { CertificateRecord, Lang, PublicSettings } from '../types';
 import { t } from '../i18n';
 import { apiRequest } from '../utils/api';
 import { BrandLogo } from './BrandLogo';
+import {
+  playCorrectAnswer,
+  playIncorrectAnswer,
+  playOptionSelect,
+  playQuestionSubmit,
+  playQuizSubmitted,
+  useSoundEnabled,
+} from '../utils/soundHaptics';
 
 interface DashboardData {
   student: {
@@ -89,6 +101,8 @@ export function ParticipantDashboard({
   const [voting, setVoting] = useState(false);
   const [submittingLive, setSubmittingLive] = useState(false);
   const [finishingLiveMode, setFinishingLiveMode] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useSoundEnabled();
+  const revealedCuePlayedRef = useRef<Set<string>>(new Set());
 
   // Exponential backoff polling (5s -> 8s -> 12s -> 18s cap; resets on status change or manual refresh)
   const delayRef = useRef(5000);
@@ -136,9 +150,24 @@ export function ParticipantDashboard({
     };
   }, [loadDashboard]);
 
+  // Trigger celebratory audio & haptic cue once when an instructor reveals the live question answer
+  useEffect(() => {
+    const lq = data?.liveQuestion;
+    if (!lq || !lq.revealed || !lq.correctOption) return;
+    if (revealedCuePlayedRef.current.has(lq.questionId)) return;
+    revealedCuePlayedRef.current.add(lq.questionId);
+
+    if (lq.mySelectedOption && lq.mySelectedOption === lq.correctOption) {
+      playCorrectAnswer();
+    } else if (lq.mySelectedOption) {
+      playIncorrectAnswer();
+    }
+  }, [data?.liveQuestion]);
+
   const handlePollVote = async (pollId: string, option: string) => {
     setVoting(true);
     try {
+      playOptionSelect();
       await apiRequest('/api/student/poll-vote', {
         method: 'POST',
         token: studentToken,
@@ -160,6 +189,7 @@ export function ParticipantDashboard({
         token: studentToken,
         body: { questionId, selectedOption: optionKey },
       });
+      playQuestionSubmit();
       await loadDashboard(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save answer.');
@@ -176,6 +206,7 @@ export function ParticipantDashboard({
         token: studentToken,
         body: { idempotencyKey: `live-${Date.now()}` },
       });
+      playQuizSubmitted();
       onOpenResults();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not finalize results.');
@@ -215,9 +246,9 @@ export function ParticipantDashboard({
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-16">
-      <header className="bg-white dark:bg-[#16161B] border-b border-slate-200 dark:border-zinc-800">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-16">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#16161B]/95 backdrop-blur border-b border-slate-200 dark:border-zinc-800">
+        <div className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <BrandLogo logoDataUrl={settings.logoDataUrl} size="sm" />
             <span className="font-bold text-sm sm:text-base whitespace-nowrap">{t(lang, 'brandTitle')}</span>
@@ -225,21 +256,34 @@ export function ParticipantDashboard({
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              onClick={() => {
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                if (next) playOptionSelect();
+              }}
+              aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              title={soundEnabled ? 'Sound Effects: ON' : 'Sound Effects: OFF'}
+              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4 text-[#DC2626]" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+            </button>
+            <button
               onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px]"
+              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
             >
               {lang === 'en' ? 'हिंदी' : 'English'}
             </button>
             <button
               onClick={() => loadDashboard(true)}
               aria-label="Refresh status"
-              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px]"
+              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
               onClick={onSignOut}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 inline-flex items-center gap-1 min-h-[36px]"
+              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 inline-flex items-center gap-1 min-h-[36px] hover:border-[#DC2626] transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Exit</span>
@@ -248,7 +292,7 @@ export function ParticipantDashboard({
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 sm:px-6 pt-8 space-y-6">
+      <main className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 space-y-6">
         {error && (
           <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs font-medium text-amber-800 dark:text-amber-200">
             {error}
@@ -256,7 +300,12 @@ export function ParticipantDashboard({
         )}
 
         {/* Participant Header Card */}
-        <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6">
+        <motion.section
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
+          className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm"
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <p className="text-xs font-mono text-[#DC2626] font-semibold tabular-nums">
@@ -267,6 +316,7 @@ export function ParticipantDashboard({
               </h1>
               <p className="text-sm text-slate-600 dark:text-zinc-400 mt-1">
                 {event.eventName} · {event.institutionName}
+                {event.duration && event.duration.trim() ? ` · ${event.duration}` : ''}
               </p>
             </div>
             <div className="text-left sm:text-right text-xs text-slate-500 dark:text-zinc-400 space-y-1">
@@ -279,9 +329,15 @@ export function ParticipantDashboard({
           {/* 5-Stage Progress Workflow */}
           <div className="mt-6 pt-5 border-t border-slate-100 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-5 gap-3">
             {steps.map((s, idx) => (
-              <div key={s.label} className="flex sm:flex-col items-center sm:items-start gap-2.5">
+              <motion.div
+                key={s.label}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, delay: idx * 0.05 }}
+                className="flex sm:flex-col items-center sm:items-start gap-2.5"
+              >
                 <div
-                  className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                  className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 transition-colors ${
                     s.done
                       ? 'bg-emerald-600 text-white'
                       : 'bg-slate-200 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400'
@@ -292,121 +348,160 @@ export function ParticipantDashboard({
                 <span className={`text-xs font-medium ${s.done ? 'text-[#101014] dark:text-white' : 'text-slate-500 dark:text-zinc-500'}`}>
                   {s.label}
                 </span>
-              </div>
+              </motion.div>
             ))}
           </div>
-        </section>
+        </motion.section>
 
         {/* Live Workshop Poll Card (appears automatically when instructor launches a poll) */}
-        {activePoll && (
-          <section className="bg-white dark:bg-[#18181E] border-2 border-[#D4AF37] rounded-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold flex items-center gap-2">
-                <BarChart3 className="w-5 h-5 text-[#D4AF37]" />
-                {t(lang, 'livePollTitle')}
-              </h2>
-              <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">Live Now</span>
-            </div>
-            <p className="text-base font-semibold">{activePoll.question}</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {activePoll.options.map((opt) => {
-                const selected = activePoll.myVote === opt;
-                return (
-                  <button
-                    key={opt}
-                    disabled={voting}
-                    onClick={() => handlePollVote(activePoll.pollId, opt)}
-                    className={`p-3.5 rounded-xl border text-left text-sm font-medium transition-colors min-h-[48px] ${
-                      selected
-                        ? 'border-[#DC2626] bg-red-50 dark:bg-red-950/40 text-[#DC2626] dark:text-red-200 font-bold'
-                        : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400'
-                    }`}
-                  >
-                    {opt}
-                  </button>
-                );
-              })}
-            </div>
-            {activePoll.myVote && (
-              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                {t(lang, 'voteRecorded')} ({activePoll.myVote})
-              </p>
-            )}
-          </section>
-        )}
+        <AnimatePresence>
+          {activePoll && (
+            <motion.section
+              key={activePoll.pollId}
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.98 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className="bg-white dark:bg-[#18181E] border-2 border-[#D4AF37] rounded-2xl p-6 shadow-sm space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <BarChart3 className="w-5 h-5 text-[#D4AF37]" />
+                  {t(lang, 'livePollTitle')}
+                </h2>
+                <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">Live Now</span>
+              </div>
+              <p className="text-base font-semibold">{activePoll.question}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {activePoll.options.map((opt) => {
+                  const selected = activePoll.myVote === opt;
+                  return (
+                    <motion.button
+                      key={opt}
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.98 }}
+                      disabled={voting}
+                      onClick={() => handlePollVote(activePoll.pollId, opt)}
+                      className={`p-3.5 rounded-xl border text-left text-sm font-medium transition-colors min-h-[48px] ${
+                        selected
+                          ? 'border-[#DC2626] bg-red-50 dark:bg-red-950/40 text-[#DC2626] dark:text-red-200 font-bold'
+                          : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400'
+                      }`}
+                    >
+                      {opt}
+                    </motion.button>
+                  );
+                })}
+              </div>
+              {activePoll.myVote && (
+                <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  {t(lang, 'voteRecorded')} ({activePoll.myVote})
+                </p>
+              )}
+            </motion.section>
+          )}
+        </AnimatePresence>
 
         {/* Mode 1: Instructor-Controlled Single Question Live Feed */}
-        {event.quizMode === 'INSTRUCTOR' && event.quizStatus === 'ACTIVE' && !hasSubmitted && liveQuestion && (
-          <section className="bg-white dark:bg-[#18181E] border-2 border-[#DC2626] rounded-2xl p-6 space-y-5">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
-              <span className="font-semibold text-[#DC2626]">
-                Live Question #{liveQuestion.displayOrder} · {liveQuestion.category}
-              </span>
-              <span>Instructor-Controlled Mode</span>
-            </div>
+        <AnimatePresence mode="wait">
+          {event.quizMode === 'INSTRUCTOR' && event.quizStatus === 'ACTIVE' && !hasSubmitted && liveQuestion && (
+            <motion.section
+              key={liveQuestion.questionId}
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+              className="bg-white dark:bg-[#18181E] border-2 border-[#DC2626] rounded-2xl p-6 shadow-sm space-y-5"
+            >
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                <span className="font-semibold text-[#DC2626]">
+                  Live Question #{liveQuestion.displayOrder} · {liveQuestion.category}
+                </span>
+                <span>Instructor-Controlled Mode</span>
+              </div>
 
-            <div>
-              <h2 className="text-lg sm:text-xl font-bold leading-snug">
-                {lang === 'hi' ? liveQuestion.questionHi : liveQuestion.questionEn}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
-                {lang === 'hi' ? liveQuestion.questionEn : liveQuestion.questionHi}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {(['A', 'B', 'C', 'D'] as const).map((key) => {
-                const opt = liveQuestion.options[key];
-                const isMine = liveQuestion.mySelectedOption === key;
-                const isRight = liveQuestion.revealed && liveQuestion.correctOption === key;
-                return (
-                  <button
-                    key={key}
-                    disabled={submittingLive || liveQuestion.revealed}
-                    onClick={() => handleLiveQuestionAnswer(liveQuestion.questionId, key)}
-                    className={`p-4 rounded-xl border text-left transition-colors min-h-[54px] ${
-                      isRight
-                        ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40'
-                        : isMine
-                        ? 'border-[#DC2626] bg-red-50 dark:bg-red-950/30'
-                        : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400'
-                    }`}
-                  >
-                    <span className="font-mono font-bold text-xs mr-2">{key}.</span>
-                    <span className="text-sm font-medium">{lang === 'hi' ? opt.hi : opt.en}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {liveQuestion.revealed && (
-              <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-sm space-y-1">
-                <p className="font-bold text-emerald-800 dark:text-emerald-300">
-                  Correct Answer: Option {liveQuestion.correctOption}
-                </p>
-                <p className="text-xs text-emerald-900 dark:text-emerald-200">
-                  {lang === 'hi' ? liveQuestion.explanationHi : liveQuestion.explanationEn}
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold leading-snug">
+                  {lang === 'hi' ? liveQuestion.questionHi : liveQuestion.questionEn}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1">
+                  {lang === 'hi' ? liveQuestion.questionEn : liveQuestion.questionHi}
                 </p>
               </div>
-            )}
 
-            <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3">
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
-                Wait for the instructor to release the next question, or finalize once all questions finish.
-              </p>
-              <button
-                onClick={handleFinalizeLiveQuiz}
-                disabled={finishingLiveMode}
-                className="px-4 py-2 text-xs font-bold bg-[#101014] dark:bg-white text-white dark:text-[#101014] rounded-lg whitespace-nowrap"
-              >
-                {finishingLiveMode ? 'Calculating...' : 'Finish & Generate Result'}
-              </button>
-            </div>
-          </section>
-        )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(['A', 'B', 'C', 'D'] as const).map((key) => {
+                  const opt = liveQuestion.options[key];
+                  const isMine = liveQuestion.mySelectedOption === key;
+                  const isRight = liveQuestion.revealed && liveQuestion.correctOption === key;
+                  return (
+                    <motion.button
+                      key={key}
+                      whileHover={{ scale: 1.01 }}
+                      whileTap={{ scale: 0.98 }}
+                      disabled={submittingLive || liveQuestion.revealed}
+                      onClick={() => handleLiveQuestionAnswer(liveQuestion.questionId, key)}
+                      className={`p-4 rounded-xl border text-left transition-colors min-h-[54px] ${
+                        isRight
+                          ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40'
+                          : isMine
+                          ? 'border-[#DC2626] bg-red-50 dark:bg-red-950/30'
+                          : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400'
+                      }`}
+                    >
+                      <span className="font-mono font-bold text-xs mr-2">{key}.</span>
+                      <span className="text-sm font-medium">{lang === 'hi' ? opt.hi : opt.en}</span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+
+              {liveQuestion.revealed && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-sm space-y-1.5"
+                >
+                  {liveQuestion.mySelectedOption === liveQuestion.correctOption && (
+                    <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-emerald-700 dark:text-emerald-300">
+                      <Sparkles className="w-4 h-4 text-[#D4AF37]" />
+                      <span>{lang === 'hi' ? 'शाबाश! आपका उत्तर बिल्कुल सही है!' : 'Spot On! Your Answer is Correct!'}</span>
+                    </div>
+                  )}
+                  <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                    Correct Answer: Option {liveQuestion.correctOption}
+                  </p>
+                  <p className="text-xs text-emerald-900 dark:text-emerald-200">
+                    {lang === 'hi' ? liveQuestion.explanationHi : liveQuestion.explanationEn}
+                  </p>
+                </motion.div>
+              )}
+
+              <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  Wait for the instructor to release the next question, or finalize once all questions finish.
+                </p>
+                <motion.button
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.98 }}
+                  onClick={handleFinalizeLiveQuiz}
+                  disabled={finishingLiveMode}
+                  className="px-4 py-2 text-xs font-bold bg-[#101014] dark:bg-white text-white dark:text-[#101014] rounded-lg whitespace-nowrap"
+                >
+                  {finishingLiveMode ? 'Calculating...' : 'Finish & Generate Result'}
+                </motion.button>
+              </div>
+            </motion.section>
+          )}
+        </AnimatePresence>
 
         {/* Primary Action Card: Locked vs Active Independent Quiz vs Submitted */}
-        <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8">
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+          className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 shadow-sm"
+        >
           {hasSubmitted ? (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
               <div className="space-y-1.5">
@@ -419,12 +514,14 @@ export function ParticipantDashboard({
                   View your detailed score breakdown, download your verifiable A4 PDF certificate, and check the live leaderboard.
                 </p>
               </div>
-              <button
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
                 onClick={onOpenResults}
-                className="px-6 py-4 bg-[#DC2626] hover:bg-red-700 text-white font-bold text-sm rounded-xl whitespace-nowrap min-h-[52px]"
+                className="px-6 py-4 bg-[#DC2626] hover:bg-red-700 text-white font-bold text-sm rounded-xl whitespace-nowrap min-h-[52px] transition-colors"
               >
                 {t(lang, 'viewResultsBtn')}
-              </button>
+              </motion.button>
             </div>
           ) : event.quizStatus === 'ACTIVE' && event.quizMode === 'INDEPENDENT' ? (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
@@ -437,13 +534,15 @@ export function ParticipantDashboard({
                   {event.totalQuestions} bilingual MCQ questions · {event.quizDurationMinutes} minutes · Single attempt · Automatic answer saving.
                 </p>
               </div>
-              <button
+              <motion.button
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
                 onClick={onStartQuiz}
-                className="px-7 py-4 bg-[#DC2626] hover:bg-red-700 text-white font-bold text-base rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap min-h-[52px]"
+                className="px-7 py-4 bg-[#DC2626] hover:bg-red-700 text-white font-bold text-base rounded-xl inline-flex items-center justify-center gap-2 whitespace-nowrap min-h-[52px] transition-colors"
               >
                 <Play className="w-5 h-5" />
                 <span>{t(lang, 'startQuizBtn')}</span>
-              </button>
+              </motion.button>
             </div>
           ) : event.quizStatus === 'CLOSED' ? (
             <div className="text-center py-4 space-y-2">
@@ -455,7 +554,7 @@ export function ParticipantDashboard({
             </div>
           ) : (
             <div className="text-center py-6 space-y-3">
-              <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 flex items-center justify-center mx-auto animate-meci-float">
                 <Clock className="w-6 h-6 text-[#DC2626]" />
               </div>
               <h2 className="text-xl font-bold">
@@ -469,7 +568,7 @@ export function ParticipantDashboard({
               </p>
             </div>
           )}
-        </section>
+        </motion.section>
       </main>
     </div>
   );

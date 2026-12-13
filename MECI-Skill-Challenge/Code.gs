@@ -66,6 +66,9 @@ function doPost(e) {
       case 'READ_SHEET':
         result = syncReadSheet_(payload);
         break;
+      case 'READ_ALL':
+        result = syncReadAllSheets_(payload);
+        break;
       case 'BATCH_SYNC':
         result = syncBatchAll_(payload);
         break;
@@ -183,6 +186,28 @@ function syncReadSheet_(payload) {
     return { ok: false, error: 'Invalid sheet name' };
   }
   return { ok: true, sheetName: payload.sheetName, rows: getSheetMatrix_(payload.sheetName) };
+}
+
+function syncReadAllSheets_(payload) {
+  if (!verifySyncOrAdmin_(payload)) {
+    return { ok: false, error: 'Unauthorized sync request.' };
+  }
+  const allowedSheets = getAllowedPublicSheets_();
+  const requested = Array.isArray(payload.sheetNames) && payload.sheetNames.length > 0
+    ? payload.sheetNames.filter(function (n) { return allowedSheets.indexOf(n) !== -1; })
+    : ['Events', 'Students', 'QuizSubmissions', 'Certificates', 'Questions', 'AdmissionLeads', 'LivePolls', 'Settings'];
+  const sheets = {};
+  requested.forEach(function (name) {
+    sheets[name] = getSheetMatrix_(name);
+  });
+  const ss = getSpreadsheet_();
+  return {
+    ok: true,
+    spreadsheetId: ss.getId(),
+    spreadsheetUrl: ss.getUrl(),
+    sheets: sheets,
+    fetchedAt: istNow_(),
+  };
 }
 
 function syncBatchAll_(payload) {

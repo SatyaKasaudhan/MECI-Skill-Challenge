@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Lang, PublicSettings, WorkshopEvent } from './types';
 import { apiRequest } from './utils/api';
 import { getCurrentRoutePath, navigateToRoute } from './utils/routing';
@@ -107,168 +108,225 @@ export default function App() {
     loadBootstrap(requestedEventId);
   }, [loadBootstrap, requestedEventId]);
 
-  // Route 1: Admin Dashboard (/admin)
-  if (pathname.startsWith('/admin')) {
-    return (
-      <AdminDashboard
-        adminToken={adminToken}
-        setAdminToken={setAdminToken}
-        onNavigate={navigate}
-      />
-    );
-  }
-
-  // Route 2: Projector Presentation Mode (/presenter or /presenter/:eventId)
-  if (presenterMatch) {
-    const targetEvId = presenterMatch[1]
-      ? decodeURIComponent(presenterMatch[1])
-      : event?.event_id || activeEvents[0]?.event_id || '';
-    return <ProjectorMode eventId={targetEvId} onExit={() => navigate('/')} />;
-  }
-
-  // Route 3: Live Public Leaderboard (/leaderboard or /leaderboard/:eventId)
-  if (leaderboardMatch) {
-    if (!settings) {
-      return (
-        <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101014]">
-          <p className="text-sm text-slate-500">Loading live leaderboard...</p>
-        </div>
-      );
+  const renderScreen = () => {
+    // Route 1: Admin Dashboard (/admin)
+    if (pathname.startsWith('/admin')) {
+      return {
+        key: 'admin',
+        node: (
+          <AdminDashboard
+            adminToken={adminToken}
+            setAdminToken={setAdminToken}
+            onNavigate={navigate}
+          />
+        ),
+      };
     }
-    const initialScope = leaderboardMatch[1] ? decodeURIComponent(leaderboardMatch[1]) : 'ALL';
-    return (
-      <PublicLeaderboardPage
-        lang={lang}
-        setLang={setLang}
-        darkMode={darkMode}
-        setDarkMode={setDarkMode}
-        settings={settings}
-        activeEvents={activeEvents}
-        initialEventId={initialScope}
-        onSelectScope={(scopeEventId) => {
-          navigate(scopeEventId === 'ALL' ? '/leaderboard' : `/leaderboard/${encodeURIComponent(scopeEventId)}`);
-        }}
-        onStartParticipate={(evId) => {
-          if (evId) {
+
+    // Route 2: Projector Presentation Mode (/presenter or /presenter/:eventId)
+    if (presenterMatch) {
+      const targetEvId = presenterMatch[1]
+        ? decodeURIComponent(presenterMatch[1])
+        : event?.event_id || activeEvents[0]?.event_id || '';
+      return {
+        key: `presenter-${targetEvId}`,
+        node: <ProjectorMode eventId={targetEvId} onExit={() => navigate('/')} />,
+      };
+    }
+
+    // Route 3: Live Public Leaderboard (/leaderboard or /leaderboard/:eventId)
+    if (leaderboardMatch) {
+      if (!settings) {
+        return {
+          key: 'loading-leaderboard',
+          node: (
+            <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101014]">
+              <p className="text-sm text-slate-500">Loading live leaderboard...</p>
+            </div>
+          ),
+        };
+      }
+      const initialScope = leaderboardMatch[1] ? decodeURIComponent(leaderboardMatch[1]) : 'ALL';
+      return {
+        key: 'leaderboard',
+        node: (
+          <PublicLeaderboardPage
+            lang={lang}
+            setLang={setLang}
+            darkMode={darkMode}
+            setDarkMode={setDarkMode}
+            settings={settings}
+            activeEvents={activeEvents}
+            initialEventId={initialScope}
+            onSelectScope={(scopeEventId) => {
+              navigate(scopeEventId === 'ALL' ? '/leaderboard' : `/leaderboard/${encodeURIComponent(scopeEventId)}`);
+            }}
+            onStartParticipate={(evId) => {
+              if (evId) {
+                navigate(`/event/${encodeURIComponent(evId)}`);
+              } else {
+                navigate('/');
+              }
+              setStudentView('REGISTER');
+            }}
+            onNavigate={navigate}
+          />
+        ),
+      };
+    }
+
+    // Route 4: Public Certificate Verification (/verify or /verify-certificate)
+    if (pathname.startsWith('/verify')) {
+      const token = parsedUrl.searchParams.get('token') || '';
+      if (!settings) {
+        return {
+          key: 'loading-verify',
+          node: (
+            <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101014]">
+              <p className="text-sm text-slate-500">Loading certificate verifier...</p>
+            </div>
+          ),
+        };
+      }
+      return {
+        key: 'verify',
+        node: (
+          <VerifyCertificatePage
+            lang={lang}
+            settings={settings}
+            initialToken={token}
+            onBack={() => navigate('/')}
+          />
+        ),
+      };
+    }
+
+    if (!settings) {
+      return {
+        key: 'loading-app',
+        node: (
+          <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101014]">
+            <p className="text-sm font-medium text-slate-500">Loading MECI Skill Challenge...</p>
+          </div>
+        ),
+      };
+    }
+
+    // Route 5: Participant Student Experience (Landing -> Register -> Dashboard -> Quiz -> Result)
+    if (studentSession && studentView === 'QUIZ') {
+      return {
+        key: 'student-quiz',
+        node: (
+          <QuizEngine
+            lang={lang}
+            setLang={setLang}
+            studentToken={studentSession.token}
+            eventId={studentSession.eventId}
+            studentId={studentSession.studentId}
+            onSubmitted={() => setStudentView('RESULT')}
+            onExit={() => setStudentView('DASHBOARD')}
+          />
+        ),
+      };
+    }
+
+    if (studentSession && studentView === 'RESULT') {
+      return {
+        key: 'student-result',
+        node: (
+          <ResultPage
+            lang={lang}
+            setLang={setLang}
+            studentToken={studentSession.token}
+            onBackToDashboard={() => setStudentView('DASHBOARD')}
+            onOpenFullLeaderboard={() =>
+              navigate(`/leaderboard/${encodeURIComponent(studentSession.eventId)}`)
+            }
+          />
+        ),
+      };
+    }
+
+    if (studentSession && studentView === 'DASHBOARD') {
+      return {
+        key: 'student-dashboard',
+        node: (
+          <ParticipantDashboard
+            lang={lang}
+            setLang={setLang}
+            studentToken={studentSession.token}
+            onStartQuiz={() => setStudentView('QUIZ')}
+            onOpenResults={() => setStudentView('RESULT')}
+            onSignOut={() => {
+              setStudentSession(null);
+              setStudentView('LANDING');
+              loadBootstrap(requestedEventId);
+            }}
+          />
+        ),
+      };
+    }
+
+    if (studentView === 'REGISTER' && event) {
+      return {
+        key: 'student-register',
+        node: (
+          <RegistrationForm
+            lang={lang}
+            setLang={setLang}
+            settings={settings}
+            event={event}
+            onBack={() => setStudentView('LANDING')}
+            onRegistered={(payload) => {
+              setStudentSession(payload);
+              setStudentView('DASHBOARD');
+            }}
+          />
+        ),
+      };
+    }
+
+    return {
+      key: 'landing',
+      node: (
+        <LandingPage
+          lang={lang}
+          setLang={setLang}
+          darkMode={darkMode}
+          setDarkMode={setDarkMode}
+          settings={settings}
+          event={event}
+          activeEvents={activeEvents}
+          onSelectEvent={(evId) => {
             navigate(`/event/${encodeURIComponent(evId)}`);
-          } else {
-            navigate('/');
-          }
-          setStudentView('REGISTER');
-        }}
-        onNavigate={navigate}
-      />
-    );
-  }
+          }}
+          onStartRegister={() => setStudentView('REGISTER')}
+          onResumeSuccess={(payload) => {
+            setStudentSession(payload);
+            setStudentView('DASHBOARD');
+          }}
+          onNavigate={navigate}
+        />
+      ),
+    };
+  };
 
-  // Route 4: Public Certificate Verification (/verify or /verify-certificate)
-  if (pathname.startsWith('/verify')) {
-    const token = parsedUrl.searchParams.get('token') || '';
-    if (!settings) {
-      return (
-        <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101014]">
-          <p className="text-sm text-slate-500">Loading certificate verifier...</p>
-        </div>
-      );
-    }
-    return (
-      <VerifyCertificatePage
-        lang={lang}
-        settings={settings}
-        initialToken={token}
-        onBack={() => navigate('/')}
-      />
-    );
-  }
-
-  if (!settings) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101014]">
-        <p className="text-sm font-medium text-slate-500">Loading MECI Skill Challenge...</p>
-      </div>
-    );
-  }
-
-  // Route 4: Participant Student Experience (Landing -> Register -> Dashboard -> Quiz -> Result)
-  if (studentSession && studentView === 'QUIZ') {
-    return (
-      <QuizEngine
-        lang={lang}
-        setLang={setLang}
-        studentToken={studentSession.token}
-        eventId={studentSession.eventId}
-        studentId={studentSession.studentId}
-        onSubmitted={() => setStudentView('RESULT')}
-        onExit={() => setStudentView('DASHBOARD')}
-      />
-    );
-  }
-
-  if (studentSession && studentView === 'RESULT') {
-    return (
-      <ResultPage
-        lang={lang}
-        setLang={setLang}
-        studentToken={studentSession.token}
-        onBackToDashboard={() => setStudentView('DASHBOARD')}
-        onOpenFullLeaderboard={() =>
-          navigate(`/leaderboard/${encodeURIComponent(studentSession.eventId)}`)
-        }
-      />
-    );
-  }
-
-  if (studentSession && studentView === 'DASHBOARD') {
-    return (
-      <ParticipantDashboard
-        lang={lang}
-        setLang={setLang}
-        studentToken={studentSession.token}
-        onStartQuiz={() => setStudentView('QUIZ')}
-        onOpenResults={() => setStudentView('RESULT')}
-        onSignOut={() => {
-          setStudentSession(null);
-          setStudentView('LANDING');
-          loadBootstrap(requestedEventId);
-        }}
-      />
-    );
-  }
-
-  if (studentView === 'REGISTER' && event) {
-    return (
-      <RegistrationForm
-        lang={lang}
-        setLang={setLang}
-        settings={settings}
-        event={event}
-        onBack={() => setStudentView('LANDING')}
-        onRegistered={(payload) => {
-          setStudentSession(payload);
-          setStudentView('DASHBOARD');
-        }}
-      />
-    );
-  }
+  const screen = renderScreen();
 
   return (
-    <LandingPage
-      lang={lang}
-      setLang={setLang}
-      darkMode={darkMode}
-      setDarkMode={setDarkMode}
-      settings={settings}
-      event={event}
-      activeEvents={activeEvents}
-      onSelectEvent={(evId) => {
-        navigate(`/event/${encodeURIComponent(evId)}`);
-      }}
-      onStartRegister={() => setStudentView('REGISTER')}
-      onResumeSuccess={(payload) => {
-        setStudentSession(payload);
-        setStudentView('DASHBOARD');
-      }}
-      onNavigate={navigate}
-    />
+    <MotionConfig reducedMotion="user">
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={screen.key}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="min-h-screen w-full overflow-x-clip"
+        >
+          {screen.node}
+        </motion.div>
+      </AnimatePresence>
+    </MotionConfig>
   );
 }

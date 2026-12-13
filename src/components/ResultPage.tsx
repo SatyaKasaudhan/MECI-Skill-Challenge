@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Award,
   CheckCircle2,
@@ -9,6 +10,8 @@ import {
   MessageCircle,
   Phone,
   Trophy,
+  Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
 import { CertificateRecord, CourseItem, Lang, LeaderboardEntry, PublicSettings } from '../types';
@@ -17,6 +20,12 @@ import { apiRequest, safeHttpUrl } from '../utils/api';
 import { buildAppHref } from '../utils/routing';
 import { generateCertificatePdf } from '../utils/certificatePdf';
 import { BrandLogo } from './BrandLogo';
+import {
+  playCelebrationFanfare,
+  playCorrectAnswer,
+  playOptionSelect,
+  useSoundEnabled,
+} from '../utils/soundHaptics';
 
 interface ResultPayload {
   student: {
@@ -100,6 +109,8 @@ export function ResultPage({
   const [leadSuccess, setLeadSuccess] = useState('');
   const [leadError, setLeadError] = useState('');
   const [leadSubmitting, setLeadSubmitting] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useSoundEnabled();
+  const celebratedSubRef = useRef('');
 
   useEffect(() => {
     (async () => {
@@ -108,6 +119,14 @@ export function ResultPage({
         setData(res);
         if (res.student.interestedCourse && res.student.interestedCourse !== 'Not Decided') {
           setDemoCourse(res.student.interestedCourse);
+        }
+        if (celebratedSubRef.current !== res.submission.submission_id) {
+          celebratedSubRef.current = res.submission.submission_id;
+          if (Number(res.submission.percentage) >= 50) {
+            playCelebrationFanfare();
+          } else if (Number(res.submission.correct) > 0) {
+            playCorrectAnswer();
+          }
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to load quiz result.');
@@ -154,6 +173,7 @@ export function ResultPage({
       });
 
       // Accurate messaging: never claim file was saved to device storage since browsers only expose download request
+      playCelebrationFanfare();
       setDownloadNote(
         `Certificate PDF (${cert.certificate_id}) generated and download requested. Please check your browser downloads or re-download anytime.`
       );
@@ -250,23 +270,36 @@ export function ResultPage({
   const cleanPhone = (settings.phone || '').replace(/[^\d+]/g, '');
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-16">
-      <header className="bg-white dark:bg-[#16161B] border-b border-slate-200 dark:border-zinc-800">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-16">
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#16161B]/95 backdrop-blur border-b border-slate-200 dark:border-zinc-800">
+        <div className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <BrandLogo logoDataUrl={settings.logoDataUrl} size="sm" />
             <span className="font-bold text-sm sm:text-base whitespace-nowrap">{t(lang, 'resultHeading')}</span>
           </div>
           <div className="flex items-center gap-2">
             <button
+              type="button"
+              onClick={() => {
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                if (next) playOptionSelect();
+              }}
+              aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              title={soundEnabled ? 'Sound Effects: ON' : 'Sound Effects: OFF'}
+              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
+            >
+              {soundEnabled ? <Volume2 className="w-4 h-4 text-[#DC2626]" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+            </button>
+            <button
               onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px]"
+              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
             >
               {lang === 'en' ? 'हिंदी' : 'English'}
             </button>
             <button
               onClick={onBackToDashboard}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px]"
+              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
             >
               Dashboard
             </button>
@@ -274,9 +307,14 @@ export function ResultPage({
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 space-y-8">
+      <main className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 space-y-8">
         {/* Result Summary Card with Circular Score Ring */}
-        <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8">
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+          className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 shadow-sm"
+        >
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
             {/* Circular SVG Score Chart */}
             <div className="md:col-span-4 flex flex-col items-center justify-center">
@@ -291,7 +329,7 @@ export function ResultPage({
                     className="text-slate-200 dark:text-zinc-800"
                     strokeWidth="12"
                   />
-                  <circle
+                  <motion.circle
                     cx="70"
                     cy="70"
                     r={radius}
@@ -300,8 +338,9 @@ export function ResultPage({
                     strokeWidth="12"
                     strokeLinecap="round"
                     strokeDasharray={circumference}
-                    strokeDashoffset={dashOffset}
-                    style={{ transition: 'stroke-dashoffset 0.8s ease-out' }}
+                    initial={{ strokeDashoffset: circumference }}
+                    animate={{ strokeDashoffset: dashOffset }}
+                    transition={{ duration: 1.05, ease: [0.22, 1, 0.36, 1], delay: 0.15 }}
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
@@ -387,10 +426,15 @@ export function ResultPage({
               </div>
             </div>
           </div>
-        </section>
+        </motion.section>
 
         {/* Certificates Download Section (Never gated by marketing/admission enquiry!) */}
-        <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
+        <motion.section
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.42, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+          className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-xl font-extrabold flex items-center gap-2">
@@ -415,12 +459,16 @@ export function ResultPage({
             </p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {certificates.map((cert) => {
+              {certificates.map((cert, idx) => {
                 const revoked = cert.certificate_status === 'REVOKED';
                 return (
-                  <div
+                  <motion.div
                     key={cert.certificate_id}
-                    className="p-5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-[#FFFDF8] dark:bg-[#121217] flex flex-col justify-between gap-4"
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.34, delay: idx * 0.06 }}
+                    whileHover={{ y: -2 }}
+                    className="p-5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-[#FFFDF8] dark:bg-[#121217] flex flex-col justify-between gap-4 shadow-xs"
                   >
                     <div>
                       <p className="text-xs font-mono font-semibold text-[#B45309] dark:text-[#D4AF37] tabular-nums">
@@ -434,10 +482,12 @@ export function ResultPage({
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
+                      <motion.button
+                        whileHover={{ scale: 1.015 }}
+                        whileTap={{ scale: 0.98 }}
                         disabled={revoked || downloadingId === cert.certificate_id}
                         onClick={() => handleDownloadCertificate(cert)}
-                        className="flex-1 px-4 py-3 bg-[#DC2626] hover:bg-red-700 disabled:opacity-50 text-white text-sm font-bold rounded-lg inline-flex items-center justify-center gap-2 min-h-[44px]"
+                        className="flex-1 px-4 py-3 bg-[#DC2626] hover:bg-red-700 disabled:opacity-50 text-white text-sm font-bold rounded-lg inline-flex items-center justify-center gap-2 min-h-[44px] transition-colors"
                       >
                         <Download className="w-4 h-4" />
                         <span>
@@ -447,25 +497,32 @@ export function ResultPage({
                             ? 'Generating PDF...'
                             : t(lang, 'downloadCert')}
                         </span>
-                      </button>
+                      </motion.button>
                       <a
                         href={buildAppHref(`/verify?token=${encodeURIComponent(cert.verification_token)}`)}
-                        className="px-3.5 py-3 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1 min-h-[44px]"
+                        className="px-3.5 py-3 border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] rounded-lg text-xs font-semibold inline-flex items-center gap-1 min-h-[44px] transition-colors"
                       >
                         <span>Verify</span>
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
           )}
-        </section>
+        </motion.section>
 
         {/* Optional Live Leaderboard Panel */}
+        <AnimatePresence>
         {showLeaderboard && (
-          <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
+          <motion.section
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.28 }}
+            className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm space-y-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-bold">Top 10 Workshop Leaderboard (Privacy-Protected)</h2>
               {onOpenFullLeaderboard && (
@@ -512,12 +569,20 @@ export function ResultPage({
                 </table>
               </div>
             )}
-          </section>
+          </motion.section>
         )}
+        </AnimatePresence>
 
         {/* Answer Review Section (when released) */}
+        <AnimatePresence>
         {showReview && answerReview.length > 0 && (
-          <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
+          <motion.section
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.28 }}
+            className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm space-y-4"
+          >
             <h2 className="text-lg font-bold">Answer Review &amp; Explanations</h2>
             <div className="space-y-3">
               {answerReview.map((item, idx) => (
@@ -545,8 +610,9 @@ export function ResultPage({
                 </div>
               ))}
             </div>
-          </section>
+          </motion.section>
         )}
+        </AnimatePresence>
 
         {/* Separate Optional Admission Enquiry & Featured Course Section */}
         <section

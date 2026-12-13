@@ -15,7 +15,8 @@ import {
 } from '../i18n';
 import type { CertificateRecord, LeaderboardEntry, PublicSettings, WorkshopEvent } from '../types';
 
-const STORAGE_KEY = 'meci_gh_pages_store_v1';
+const STORAGE_KEY = 'meci_gh_pages_store_v2';
+const ENV_GAS_URL = String(import.meta.env.VITE_GAS_WEBHOOK_URL || '').trim();
 
 interface StaticStudent {
   student_id: string;
@@ -206,7 +207,9 @@ function makeDefaultSettings(): PublicSettings {
     mapsUrl: 'https://maps.google.com/?q=Birdpur+Siddharthnagar+Uttar+Pradesh',
     privacyNotice: 'Participant details are used strictly for workshop administration, quiz evaluation, and QR-verified digital certificates.',
     dataRetentionDays: '365',
-    defaultEventId: 'DEMO-SVC-2026',
+    defaultEventId: '',
+    gasWebhookUrl: ENV_GAS_URL,
+    googleSheetsAutoPull: '1',
     featuredCourseName: 'ADCA — 12 Months Diploma Program',
     featuredCourseOneTimeFee: '6400',
     featuredCourseMonthlyFee: '800',
@@ -235,332 +238,444 @@ function makeDefaultSettings(): PublicSettings {
   };
 }
 
-function createSeededStore(): StaticStore {
-  const year = new Date().getFullYear();
-  const seeds = [
-    {
-      eventId: 'DEMO-SVC-2026',
-      eventName: 'AI, Digital Skills & Future Career Opportunities',
-      institutionName: 'Swami Vivekananda Inter College, Bansi',
-      daysOffset: 0,
-      registrationStatus: 'OPEN' as const,
-      workshopStatus: 'LIVE' as const,
-      quizStatus: 'ACTIVE' as const,
-      reviewReleased: 0,
-      leaderboardFinalized: 0,
-      minorConsentRequired: 1,
-      qIds: ['Q001','Q004','Q011','Q012','Q014','Q021','Q022','Q023','Q033','Q042','Q044','Q051','Q062','Q071','Q082'],
-      poll: {
-        pollId: 'POLL-DEMO-SVC-01',
-        question: 'Which digital skill are you most excited to learn after today’s workshop?',
-        options: ['AI & ChatGPT Tools', 'Advanced Excel', 'Graphic Design & Video Editing', 'Web Development & Coding'],
-        status: 'OPEN' as const,
-      },
-      students: [
-        { id: 'MECI-SVC-00001', name: 'Ananya Mishra', mobile: '9839110001', course: 'Class 12 (Science)', sem: '2025-26', city: 'Bansi', ic: 'ADCA', correct: 14, sec: 265 },
-        { id: 'MECI-SVC-00002', name: 'Rohan Yadav', mobile: '9839110002', course: 'Class 12 (Maths)', sem: '2025-26', city: 'Bansi', ic: 'Artificial Intelligence', correct: 13, sec: 292 },
-        { id: 'MECI-SVC-00003', name: 'Khushi Srivastava', mobile: '9839110003', course: 'Class 11 (Commerce)', sem: '2025-26', city: 'Khesraha', ic: 'Tally Prime with GST', correct: 12, sec: 318 },
-        { id: 'MECI-SVC-00004', name: 'Aditya Kumar Verma', mobile: '9839110004', course: 'Class 12 (Arts)', sem: '2025-26', city: 'Bansi', ic: 'CCC', correct: 10, sec: 360 },
-        { id: 'MECI-SVC-00005', name: 'Shreya Tripathi', mobile: '9839110005', course: 'Class 11 (Science)', sem: '2025-26', city: 'Bansi', ic: 'Graphic Designing', correct: 9, sec: 410 },
-        { id: 'MECI-SVC-00006', name: 'Harshvardhan Pandey', mobile: '9839110006', course: 'Class 12 (Science)', sem: '2025-26', city: 'Bansi', ic: 'Web Development' },
-      ],
-    },
-    {
-      eventId: 'DEMO-KDC-2026',
-      eventName: 'Practical MS Office, Excel & Workplace Productivity',
-      institutionName: 'Kapilvastu Degree College, Naugarh',
-      daysOffset: -2,
-      registrationStatus: 'OPEN' as const,
-      workshopStatus: 'LIVE' as const,
-      quizStatus: 'ACTIVE' as const,
-      reviewReleased: 1,
-      leaderboardFinalized: 1,
-      minorConsentRequired: 0,
-      qIds: ['Q002','Q005','Q011','Q013','Q015','Q031','Q032','Q034','Q041','Q043','Q052','Q061','Q072','Q081','Q091'],
-      poll: {
-        pollId: 'POLL-DEMO-KDC-01',
-        question: 'Which office productivity tool do you use least confidently right now?',
-        options: ['MS Excel Formulas & PivotTables', 'PowerPoint Presentations', 'Professional Resume in Word', 'Cloud Storage & Email Etiquette'],
-        status: 'OPEN' as const,
-      },
-      students: [
-        { id: 'MECI-KDC-00001', name: 'Vivek Chaudhary', mobile: '9839220001', course: 'B.Sc.', sem: '5th Semester', city: 'Naugarh', ic: 'Advanced Excel', correct: 15, sec: 242 },
-        { id: 'MECI-KDC-00002', name: 'Priya Gupta', mobile: '9839220002', course: 'B.Com', sem: '3rd Semester', city: 'Naugarh', ic: 'Tally Prime with GST', correct: 14, sec: 278 },
-        { id: 'MECI-KDC-00003', name: 'Saurabh Tiwari', mobile: '9839220003', course: 'BCA', sem: '4th Semester', city: 'Birdpur', ic: 'Web Development', correct: 13, sec: 255 },
-        { id: 'MECI-KDC-00004', name: 'Neha Singh', mobile: '9839220004', course: 'B.A.', sem: '2nd Year', city: 'Tetari Bazar', ic: 'ADCA', correct: 11, sec: 334 },
-        { id: 'MECI-KDC-00005', name: 'Mohd. Armaan Khan', mobile: '9839220005', course: 'B.Com', sem: '1st Year', city: 'Naugarh', ic: 'DCA', correct: 10, sec: 388 },
-        { id: 'MECI-KDC-00006', name: 'Ritu Maurya', mobile: '9839220006', course: 'B.Sc.', sem: '1st Semester', city: 'Usaka Bazar', ic: 'CCC', correct: 8, sec: 425 },
-      ],
-    },
-    {
-      eventId: 'DEMO-SBP-2026',
-      eventName: 'Cyber Safety, Web Development & AI Productivity Tools',
-      institutionName: 'Shastri Polytechnic & Technical Institute, Shohratgarh',
-      daysOffset: -7,
-      registrationStatus: 'CLOSED' as const,
-      workshopStatus: 'ENDED' as const,
-      quizStatus: 'CLOSED' as const,
-      reviewReleased: 1,
-      leaderboardFinalized: 1,
-      minorConsentRequired: 0,
-      qIds: ['Q003','Q021','Q024','Q025','Q041','Q042','Q045','Q051','Q053','Q061','Q063','Q071','Q073','Q083','Q092'],
-      poll: {
-        pollId: 'POLL-DEMO-SBP-01',
-        question: 'Have you built a live website or portfolio project before today?',
-        options: ['Yes, using HTML/CSS', 'Only basic college assignments', 'No, want to build my first one', 'Prefer mobile/video editing'],
-        status: 'CLOSED' as const,
-      },
-      students: [
-        { id: 'MECI-SBP-00001', name: 'Deepak Kumar Patel', mobile: '9839330001', course: 'Diploma (CS & Engg)', sem: '4th Semester', city: 'Shohratgarh', ic: 'Web Development', correct: 14, sec: 230 },
-        { id: 'MECI-SBP-00002', name: 'Arpita Jaiswal', mobile: '9839330002', course: 'Diploma (IT)', sem: '2nd Semester', city: 'Shohratgarh', ic: 'Artificial Intelligence', correct: 13, sec: 270 },
-        { id: 'MECI-SBP-00003', name: 'Nikhil Kumar Shukla', mobile: '9839330003', course: 'Diploma (Electronics)', sem: '6th Semester', city: 'Barhni', ic: 'ADCA', correct: 12, sec: 305 },
-        { id: 'MECI-SBP-00004', name: 'Komal Vishwakarma', mobile: '9839330004', course: 'Diploma (CS & Engg)', sem: '2nd Semester', city: 'Shohratgarh', ic: 'Graphic Designing', correct: 11, sec: 345 },
-        { id: 'MECI-SBP-00005', name: 'Manish Kumar Gautam', mobile: '9839330005', course: 'Diploma (Electrical)', sem: '4th Semester', city: 'Shohratgarh', ic: 'DCA', correct: 9, sec: 398 },
-      ],
-    },
-    {
-      eventId: 'DEMO-GPS-2026',
-      eventName: 'Computer Fundamentals, Internet Literacy & Smart Study',
-      institutionName: 'Gautam Buddha Public Senior Secondary School, Birdpur',
-      daysOffset: -1,
-      registrationStatus: 'OPEN' as const,
-      workshopStatus: 'LIVE' as const,
-      quizStatus: 'ACTIVE' as const,
-      reviewReleased: 0,
-      leaderboardFinalized: 0,
-      minorConsentRequired: 1,
-      qIds: ['Q001','Q002','Q006','Q011','Q012','Q016','Q021','Q031','Q041','Q051','Q061','Q071','Q075','Q081','Q095'],
-      poll: {
-        pollId: 'POLL-DEMO-GPS-01',
-        question: 'How do you mostly use computers or smartphones for studying?',
-        options: ['Watching educational videos', 'Practicing typing & MS Office', 'Using AI tools for doubts', 'I am just getting started'],
-        status: 'OPEN' as const,
-      },
-      students: [
-        { id: 'MECI-GPS-00001', name: 'Aarav Kasaudhan', mobile: '9839440001', course: 'Class 12', sem: '2025-26', city: 'Birdpur', ic: 'ADCA', correct: 13, sec: 280 },
-        { id: 'MECI-GPS-00002', name: 'Sakshi Chaudhary', mobile: '9839440002', course: 'Class 11', sem: '2025-26', city: 'Birdpur', ic: 'CCC', correct: 12, sec: 312 },
-        { id: 'MECI-GPS-00003', name: 'Prashant Kumar', mobile: '9839440003', course: 'Class 10', sem: '2025-26', city: 'Birdpur', ic: 'DCA', correct: 10, sec: 350 },
-        { id: 'MECI-GPS-00004', name: 'Divya Sharma', mobile: '9839440004', course: 'Class 12', sem: '2025-26', city: 'Birdpur', ic: 'Video Editing', correct: 9, sec: 375 },
-        { id: 'MECI-GPS-00005', name: 'Yashwant Maurya', mobile: '9839440005', course: 'Class 9', sem: '2025-26', city: 'Birdpur', ic: 'DCA' },
-      ],
-    },
-    {
-      eventId: 'DEMO-MMC-2026',
-      eventName: 'Digital Careers, Tally Prime & Office Automation Workshop',
-      institutionName: 'Mahamaya Mahila Mahavidyalaya, Itwa',
-      daysOffset: 1,
-      registrationStatus: 'OPEN' as const,
-      workshopStatus: 'LIVE' as const,
-      quizStatus: 'ACTIVE' as const,
-      reviewReleased: 0,
-      leaderboardFinalized: 0,
-      minorConsentRequired: 0,
-      qIds: ['Q001','Q003','Q012','Q014','Q022','Q024','Q032','Q033','Q043','Q052','Q062','Q072','Q082','Q091','Q094'],
-      poll: {
-        pollId: 'POLL-DEMO-MMC-01',
-        question: 'Which career pathway appeals most to you after graduation?',
-        options: ['Government & Banking Exams', 'Accounting & GST (Tally Prime)', 'Digital Marketing & Graphic Design', 'Teaching & Office Administration'],
-        status: 'OPEN' as const,
-      },
-      students: [
-        { id: 'MECI-MMC-00001', name: 'Pooja Verma', mobile: '9839550001', course: 'B.Com', sem: '4th Semester', city: 'Itwa', ic: 'Tally Prime with GST', correct: 14, sec: 268 },
-        { id: 'MECI-MMC-00002', name: 'Aakanksha Pandey', mobile: '9839550002', course: 'B.A.', sem: '3rd Year', city: 'Itwa', ic: 'ADCA', correct: 12, sec: 301 },
-        { id: 'MECI-MMC-00003', name: 'Sonal Singh', mobile: '9839550003', course: 'B.Sc.', sem: '2nd Year', city: 'Domariyaganj', ic: 'Advanced Excel', correct: 11, sec: 329 },
-        { id: 'MECI-MMC-00004', name: 'Nandini Dubey', mobile: '9839550004', course: 'B.A.', sem: '1st Year', city: 'Itwa', ic: 'CCC', correct: 8, sec: 415 },
-        { id: 'MECI-MMC-00005', name: 'Roshni Khatoon', mobile: '9839550005', course: 'B.Com', sem: '2nd Semester', city: 'Itwa', ic: 'Graphic Designing' },
-      ],
-    },
-  ];
-
-  const events: WorkshopEvent[] = [];
-  const eventQuestions: Record<string, string[]> = {};
-  const students: StaticStudent[] = [];
-  const submissions: StaticSubmission[] = [];
-  const certificates: CertificateRecord[] = [];
-  const polls: StaticPoll[] = [];
-  const leads: StaticLead[] = [];
-
-  let certSeq = 1;
-  const qMap = new Map(QUESTION_BANK_100.map((q) => [q.questionId, q]));
-
-  seeds.forEach((ev, evIdx) => {
-    const evDate = dateOffset(ev.daysOffset);
-    const evCode = ev.eventId.split('-')[1] || 'WS';
-    events.push({
-      event_id: ev.eventId,
-      event_name: ev.eventName,
-      institution_name: ev.institutionName,
-      event_date: evDate,
-      duration: '1 Hour',
-      instructor: 'Satya Kasaudhan',
-      registration_status: ev.registrationStatus,
-      workshop_status: ev.workshopStatus,
-      quiz_status: ev.quizStatus,
-      certificate_status: 'AUTO',
-      quiz_mode: 'INDEPENDENT',
-      total_questions: ev.qIds.length,
-      marks_per_question: 1,
-      negative_marking: 0,
-      passing_percentage: 40,
-      quiz_duration_minutes: 10,
-      question_timer_seconds: 45,
-      certificate_type: 'Participation',
-      excellence_threshold: 80,
-      review_released: ev.reviewReleased,
-      leaderboard_finalized: ev.leaderboardFinalized,
-      minor_consent_required: ev.minorConsentRequired,
-      active_question_order: 0,
-      reveal_active_answer: 0,
-      presenter_slide: 'WELCOME',
-      is_archived: 0,
-      created_at: `${evDate} 09:00:00 IST`,
-      registered_count: ev.students.length,
-    });
-    eventQuestions[ev.eventId] = ev.qIds;
-
-    const votes: Record<string, string> = {};
-    ev.students.forEach((st, sIdx) => {
-      students.push({
-        student_id: st.id,
-        event_id: ev.eventId,
-        full_name: st.name,
-        mobile_number: st.mobile,
-        email: '',
-        institution: ev.institutionName,
-        course: st.course,
-        semester: st.sem,
-        city: st.city,
-        interested_course: st.ic,
-        career_interest: 'Digital Career',
-        knowledge_level: 'Intermediate',
-        registration_time: `${evDate} 10:${String(10 + sIdx).padStart(2, '0')}:15 IST`,
-        marketing_consent: 1,
-        guardian_consent: ev.minorConsentRequired,
-        guardian_name: '',
-        recovery_code: `${100000 + evIdx * 1000 + sIdx + 1}`,
-      });
-      votes[st.id] = ev.poll.options[sIdx % ev.poll.options.length];
-
-      if (typeof st.correct === 'number') {
-        const totalQ = ev.qIds.length;
-        const correct = st.correct;
-        const unattempted = correct < totalQ - 2 ? 1 : 0;
-        const incorrect = Math.max(0, totalQ - correct - unattempted);
-        const pct = Number(((correct / totalQ) * 100).toFixed(1));
-        const subId = `SUB-${ev.eventId}-${String(sIdx + 1).padStart(3, '0')}`;
-        const answers = ev.qIds.map((qid, qi) => {
-          const q = qMap.get(qid);
-          const correctOpt = q?.correctOption || 'A';
-          const wrongOpt = (['A', 'B', 'C', 'D'].find((o) => o !== correctOpt) || 'B');
-          if (qi < correct) {
-            return { question_id: qid, selected_option: correctOpt, correct_option: correctOpt, is_correct: 1, marks_awarded: 1 };
-          }
-          if (qi < correct + incorrect) {
-            return { question_id: qid, selected_option: wrongOpt, correct_option: correctOpt, is_correct: 0, marks_awarded: 0 };
-          }
-          return { question_id: qid, selected_option: '', correct_option: correctOpt, is_correct: 0, marks_awarded: 0 };
-        });
-
-        submissions.push({
-          submission_id: subId,
-          student_id: st.id,
-          event_id: ev.eventId,
-          total_questions: totalQ,
-          attempted: correct + incorrect,
-          correct,
-          incorrect,
-          unattempted,
-          obtained_marks: correct,
-          total_marks: totalQ,
-          percentage: pct,
-          start_time: `${evDate} 10:30:00 IST`,
-          submission_time: `${evDate} 10:${String(35 + sIdx).padStart(2, '0')}:20 IST`,
-          submitted_at_ms: Date.now() - Math.abs(ev.daysOffset) * 86400_000 - (10 - sIdx) * 60_000,
-          time_taken_seconds: st.sec || 300,
-          rank_num: null,
-          performance: perfCategory(pct).label,
-          answers,
-        });
-
-        const partId = `MECI-${evCode}-${year}-${String(certSeq++).padStart(5, '0')}`;
-        certificates.push({
-          certificate_id: partId,
-          student_id: st.id,
-          event_id: ev.eventId,
-          student_name: st.name,
-          certificate_type: 'Certificate of Participation',
-          issue_date: evDate,
-          verification_token: `ghv_${partId.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-          download_request_count: 1,
-          last_download_request: `${evDate} 11:05:00 IST`,
-          certificate_status: 'VALID',
-        });
-
-        if (pct >= 80) {
-          const excId = `MECI-${evCode}-${year}-${String(certSeq++).padStart(5, '0')}`;
-          certificates.push({
-            certificate_id: excId,
-            student_id: st.id,
-            event_id: ev.eventId,
-            student_name: st.name,
-            certificate_type: 'Certificate of Excellence',
-            issue_date: evDate,
-            verification_token: `ghv_${excId.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-            download_request_count: 1,
-            last_download_request: `${evDate} 11:08:00 IST`,
-            certificate_status: 'VALID',
-          });
-        }
-      }
-    });
-
-    polls.push({
-      poll_id: ev.poll.pollId,
-      event_id: ev.eventId,
-      poll_question: ev.poll.question,
-      options: ev.poll.options,
-      status: ev.poll.status,
-      start_time: `${evDate} 10:15:00 IST`,
-      votes,
-    });
-
-    // Seed 1 sample lead per institution
-    const topSt = ev.students[0];
-    leads.push({
-      lead_id: `LEAD-${ev.eventId}-01`,
-      student_id: topSt.id,
-      event_id: ev.eventId,
-      student_name: topSt.name,
-      mobile: topSt.mobile,
-      interested_course: topSt.ic,
-      demo_class_date: dateOffset(2),
-      consent_status: 'EXPLICIT_ENQUIRY',
-      lead_status: 'DEMO_BOOKED',
-      follow_up_date: dateOffset(3),
-      remarks: `Interested in ${topSt.ic} batch after ${ev.institutionName} workshop.`,
-      created_at: `${evDate} 11:20:00 IST`,
-    });
-  });
-
-  const store: StaticStore = {
+function createEmptyStore(): StaticStore {
+  return {
     settings: makeDefaultSettings(),
-    defaultEventId: 'DEMO-SVC-2026',
-    events,
-    eventQuestions,
-    students,
-    submissions,
-    certificates,
-    polls,
-    leads,
+    defaultEventId: '',
+    events: [],
+    eventQuestions: {},
+    students: [],
+    submissions: [],
+    certificates: [],
+    polls: [],
+    leads: [],
     attempts: {},
     studentSessions: {},
     adminTokens: [],
   };
+}
 
-  for (const ev of store.events) {
-    recomputeRanks(store, ev.event_id);
+const STATIC_SYNC_TABS = [
+  'Events',
+  'Questions',
+  'Students',
+  'QuizSubmissions',
+  'Certificates',
+  'AdmissionLeads',
+  'LivePolls',
+  'Settings',
+] as const;
+
+function buildStaticSheetsSnapshot(store: StaticStore): Record<string, string[][]> {
+  const sCell = (v: unknown) => String(v ?? '');
+  return {
+    Events: [
+      ['EventID', 'EventName', 'InstitutionName', 'EventDate', 'Duration', 'Instructor', 'RegistrationStatus', 'WorkshopStatus', 'QuizStatus', 'CertificateStatus', 'CreatedAt'],
+      ...store.events.map((e) => [
+        e.event_id, e.event_name, e.institution_name, e.event_date, e.duration || '', e.instructor,
+        e.registration_status, e.workshop_status, e.quiz_status, e.certificate_status, e.created_at,
+      ].map(sCell)),
+    ],
+    Students: [
+      ['StudentID', 'EventID', 'FullName', 'MobileNumber', 'Email', 'Institution', 'Course', 'Semester', 'City', 'InterestedCourse', 'KnowledgeLevel', 'RegistrationTime', 'PrivacyConsent', 'MarketingConsent'],
+      ...store.students.map((s) => [
+        s.student_id, s.event_id, s.full_name, s.mobile_number, s.email, s.institution,
+        s.course, s.semester, s.city, s.interested_course, s.knowledge_level, s.registration_time,
+        'YES', s.marketing_consent ? 'YES' : 'NO',
+      ].map(sCell)),
+    ],
+    Questions: [
+      ['QuestionID', 'Category', 'QuestionEnglish', 'QuestionHindi', 'OptionAEnglish', 'OptionAHindi', 'OptionBEnglish', 'OptionBHindi', 'OptionCEnglish', 'OptionCHindi', 'OptionDEnglish', 'OptionDHindi', 'CorrectOption', 'ExplanationEnglish', 'ExplanationHindi', 'Difficulty', 'Marks', 'Status'],
+      ...QUESTION_BANK_100.map((q) => [
+        q.questionId, q.category, q.questionEn, q.questionHi,
+        q.optionAEn, q.optionAHi, q.optionBEn, q.optionBHi,
+        q.optionCEn, q.optionCHi, q.optionDEn, q.optionDHi,
+        q.correctOption, q.explanationEn, q.explanationHi, q.difficulty, q.marks, 'ACTIVE',
+      ].map(sCell)),
+    ],
+    EventQuestions: [
+      ['EventID', 'QuestionID', 'DisplayOrder', 'TimeLimit', 'ReleaseStatus'],
+      ...Object.entries(store.eventQuestions).flatMap(([evId, qIds]) =>
+        qIds.map((qid, idx) => [evId, qid, String(idx + 1), '45', 'LOCKED'])
+      ),
+    ],
+    QuizSubmissions: [
+      ['SubmissionID', 'StudentID', 'EventID', 'TotalQuestions', 'Attempted', 'Correct', 'Incorrect', 'Unattempted', 'ObtainedMarks', 'TotalMarks', 'Percentage', 'StartTime', 'SubmissionTime', 'TimeTaken', 'Rank', 'Performance'],
+      ...store.submissions.map((q) => [
+        q.submission_id, q.student_id, q.event_id, q.total_questions, q.attempted, q.correct,
+        q.incorrect, q.unattempted, q.obtained_marks, q.total_marks, q.percentage, q.start_time,
+        q.submission_time, q.time_taken_seconds, q.rank_num ?? '', q.performance,
+      ].map(sCell)),
+    ],
+    StudentAnswers: [['SubmissionID', 'StudentID', 'EventID', 'QuestionID', 'SelectedOption', 'CorrectOption', 'IsCorrect', 'MarksAwarded']],
+    Certificates: [
+      ['CertificateID', 'StudentID', 'EventID', 'StudentName', 'CertificateType', 'IssueDate', 'VerificationToken', 'PDFFileID', 'DownloadRequestCount', 'LastDownloadRequest', 'CertificateStatus'],
+      ...store.certificates.map((c) => [
+        c.certificate_id, c.student_id, c.event_id, c.student_name, c.certificate_type,
+        c.issue_date, c.verification_token, '', c.download_request_count, c.last_download_request, c.certificate_status,
+      ].map(sCell)),
+    ],
+    AdmissionLeads: [
+      ['LeadID', 'StudentID', 'EventID', 'StudentName', 'Mobile', 'InterestedCourse', 'DemoClassDate', 'ConsentStatus', 'LeadStatus', 'FollowUpDate', 'Remarks'],
+      ...store.leads.map((l) => [
+        l.lead_id, l.student_id, l.event_id, l.student_name, l.mobile, l.interested_course,
+        l.demo_class_date, l.consent_status, l.lead_status, l.follow_up_date, l.remarks,
+      ].map(sCell)),
+    ],
+    LivePolls: [
+      ['PollID', 'EventID', 'PollQuestion', 'Options', 'Status', 'StartTime', 'EndTime'],
+      ...store.polls.map((p) => [
+        p.poll_id, p.event_id, p.poll_question, JSON.stringify(p.options), p.status, p.start_time, '',
+      ].map(sCell)),
+    ],
+    PollResponses: [['PollID', 'StudentID', 'SelectedOption', 'ResponseTime']],
+    Settings: [
+      ['SettingKey', 'SettingValue'],
+      ...Object.entries(store.settings)
+        .filter(([k]) => !k.endsWith('DataUrl') && k !== 'gasWebhookSecretConfigured')
+        .map(([k, v]) => [k, sCell(v)]),
+    ],
+    ActivityLogs: [['LogID', 'EventID', 'Action', 'ActorID', 'Timestamp', 'Details']],
+  };
+}
+
+async function callBrowserGasWebhook<T = Record<string, unknown>>(
+  webhookUrl: string,
+  payload: Record<string, unknown>
+): Promise<T> {
+  const url = String(webhookUrl || '').trim();
+  if (!url || (!url.startsWith('https://script.google.com/') && !url.startsWith('https://script.googleusercontent.com/'))) {
+    throw new Error('Google Apps Script Web App URL must start with https://script.google.com/ or https://script.googleusercontent.com/.');
   }
-  return store;
+  const res = await fetch(url, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+  });
+  const text = await res.text();
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw new Error('Apps Script did not return valid JSON. Verify Web App access is set to "Anyone".');
+  }
+  if (!res.ok || parsed.ok === false) {
+    throw new Error(String(parsed.error || `Apps Script error (${res.status})`));
+  }
+  return parsed as T;
+}
+
+function importRowsIntoStaticStore(store: StaticStore, sheetName: string, rows: unknown[][]): number {
+  if (!Array.isArray(rows) || rows.length < 2) return 0;
+  let imported = 0;
+
+  if (sheetName === 'Events') {
+    for (let i = 1; i < rows.length; i++) {
+      const c = (rows[i] || []).map((x) => String(x ?? '').trim());
+      const evId = c[0].toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      if (!evId || !c[1] || !c[2]) continue;
+      const existing = store.events.find((e) => e.event_id === evId);
+      const regStatus = c[6]?.toUpperCase() === 'CLOSED' ? 'CLOSED' : 'OPEN';
+      const wsStatus = (['UPCOMING', 'LIVE', 'PAUSED', 'ENDED'].includes((c[7] || '').toUpperCase())
+        ? c[7].toUpperCase()
+        : 'UPCOMING') as WorkshopEvent['workshop_status'];
+      const qStatus = (['LOCKED', 'ACTIVE', 'CLOSED'].includes((c[8] || '').toUpperCase())
+        ? c[8].toUpperCase()
+        : 'LOCKED') as WorkshopEvent['quiz_status'];
+      const certStatus = (['AUTO', 'RELEASED', 'HOLD'].includes((c[9] || '').toUpperCase())
+        ? c[9].toUpperCase()
+        : 'AUTO') as WorkshopEvent['certificate_status'];
+      if (existing) {
+        existing.event_name = c[1];
+        existing.institution_name = c[2];
+        existing.event_date = c[3] || existing.event_date;
+        existing.duration = c[4] || '';
+        existing.instructor = c[5] || existing.instructor;
+        existing.registration_status = regStatus;
+        existing.workshop_status = wsStatus;
+        existing.quiz_status = qStatus;
+        existing.certificate_status = certStatus;
+      } else {
+        store.events.push({
+          event_id: evId,
+          event_name: c[1],
+          institution_name: c[2],
+          event_date: c[3] || dateOffset(0),
+          duration: c[4] || '',
+          instructor: c[5] || store.settings.directorName,
+          registration_status: regStatus,
+          workshop_status: wsStatus,
+          quiz_status: qStatus,
+          certificate_status: certStatus,
+          quiz_mode: 'INDEPENDENT',
+          total_questions: 15,
+          marks_per_question: 1,
+          negative_marking: 0,
+          passing_percentage: 40,
+          quiz_duration_minutes: 10,
+          question_timer_seconds: 45,
+          certificate_type: 'Participation',
+          excellence_threshold: 80,
+          review_released: 0,
+          leaderboard_finalized: 0,
+          minor_consent_required: 0,
+          active_question_order: 0,
+          reveal_active_answer: 0,
+          presenter_slide: 'WELCOME',
+          is_archived: 0,
+          created_at: c[10] || istNow(),
+        });
+        store.eventQuestions[evId] = QUESTION_BANK_100.slice(0, 15).map((q) => q.questionId);
+      }
+      imported++;
+    }
+    if (!store.defaultEventId && store.events[0]) {
+      store.defaultEventId = store.events[0].event_id;
+    }
+  } else if (sheetName === 'Students') {
+    for (let i = 1; i < rows.length; i++) {
+      const c = (rows[i] || []).map((x) => String(x ?? '').trim());
+      const mob = c[3].replace(/\D/g, '');
+      if (!c[2] || !/^[6-9]\d{9}$/.test(mob)) continue;
+      const evId = store.events.some((e) => e.event_id === c[1]) ? c[1] : store.events[0]?.event_id || '';
+      if (!evId) continue;
+      const sid = c[0] || `MECI-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}${i}`;
+      const existing = store.students.find((s) => s.student_id === sid);
+      if (existing) {
+        existing.full_name = c[2];
+        existing.mobile_number = mob;
+        existing.email = c[4] || '';
+        existing.institution = c[5] || existing.institution;
+        existing.course = c[6] || existing.course;
+        existing.semester = c[7] || existing.semester;
+        existing.city = c[8] || '';
+        existing.interested_course = c[9] || 'Not Decided';
+        existing.knowledge_level = c[10] || 'Beginner';
+      } else {
+        store.students.push({
+          student_id: sid,
+          event_id: evId,
+          full_name: c[2],
+          mobile_number: mob,
+          email: c[4] || '',
+          institution: c[5] || 'Workshop Institution',
+          course: c[6] || 'Student',
+          semester: c[7] || 'Current',
+          city: c[8] || '',
+          interested_course: c[9] || 'Not Decided',
+          career_interest: '',
+          knowledge_level: c[10] || 'Beginner',
+          registration_time: c[11] || istNow(),
+          marketing_consent: c[13]?.toUpperCase() === 'YES' ? 1 : 0,
+          guardian_consent: 0,
+          guardian_name: '',
+          recovery_code: String(100000 + (i % 899999)),
+        });
+      }
+      imported++;
+    }
+  } else if (sheetName === 'QuizSubmissions') {
+    const touchedEvents = new Set<string>();
+    for (let i = 1; i < rows.length; i++) {
+      const c = (rows[i] || []).map((x) => String(x ?? '').trim());
+      if (!c[0] || !c[1] || !c[2]) continue;
+      const totalQ = Number(c[3] || 15);
+      const attempted = Number(c[4] || 0);
+      const correct = Number(c[5] || 0);
+      const incorrect = Number(c[6] || 0);
+      const unattempted = Number(c[7] || Math.max(0, totalQ - attempted));
+      const obtained = Number(c[8] || 0);
+      const totalMarks = Number(c[9] || totalQ);
+      const pct = Number(c[10] || (totalMarks > 0 ? Number(((obtained / totalMarks) * 100).toFixed(1)) : 0));
+      const timeSec = Number(c[13] || 0);
+      const existing = store.submissions.find((s) => s.submission_id === c[0]);
+      if (existing) {
+        existing.obtained_marks = obtained;
+        existing.total_marks = totalMarks;
+        existing.percentage = pct;
+        existing.time_taken_seconds = timeSec;
+        existing.performance = c[15] || perfCategory(pct).label;
+      } else {
+        store.submissions.push({
+          submission_id: c[0],
+          student_id: c[1],
+          event_id: c[2],
+          total_questions: totalQ,
+          attempted,
+          correct,
+          incorrect,
+          unattempted,
+          obtained_marks: obtained,
+          total_marks: totalMarks,
+          percentage: pct,
+          start_time: c[11] || istNow(),
+          submission_time: c[12] || istNow(),
+          submitted_at_ms: Date.now() + i,
+          time_taken_seconds: timeSec,
+          rank_num: c[14] ? Number(c[14]) : null,
+          performance: c[15] || perfCategory(pct).label,
+          answers: [],
+        });
+      }
+      touchedEvents.add(c[2]);
+      imported++;
+    }
+    touchedEvents.forEach((evId) => recomputeRanks(store, evId));
+  } else if (sheetName === 'Certificates') {
+    for (let i = 1; i < rows.length; i++) {
+      const c = (rows[i] || []).map((x) => String(x ?? '').trim());
+      if (!c[0] || !c[3]) continue;
+      const status = c[10]?.toUpperCase() === 'REVOKED' ? 'REVOKED' : 'VALID';
+      const existing = store.certificates.find((x) => x.certificate_id === c[0]);
+      if (existing) {
+        existing.student_name = c[3];
+        existing.certificate_type = c[4] || existing.certificate_type;
+        existing.certificate_status = status;
+      } else {
+        store.certificates.push({
+          certificate_id: c[0],
+          student_id: c[1] || '',
+          event_id: c[2] || '',
+          student_name: c[3],
+          certificate_type: c[4] || 'Certificate of Participation',
+          issue_date: c[5] || dateOffset(0),
+          verification_token: c[6] || `ghv_${c[0].toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+          download_request_count: Number(c[8] || 0),
+          last_download_request: c[9] || '',
+          certificate_status: status,
+        });
+      }
+      imported++;
+    }
+  } else if (sheetName === 'AdmissionLeads') {
+    for (let i = 1; i < rows.length; i++) {
+      const c = (rows[i] || []).map((x) => String(x ?? '').trim());
+      const mob = c[4].replace(/\D/g, '');
+      if (!c[3] || !/^[6-9]\d{9}$/.test(mob)) continue;
+      const leadId = c[0] || `LEAD-SH-${Date.now()}-${i}`;
+      const idx = store.leads.findIndex((l) => l.lead_id === leadId);
+      const rec: StaticLead = {
+        lead_id: leadId,
+        student_id: c[1] || '',
+        event_id: c[2] || '',
+        student_name: c[3],
+        mobile: mob,
+        interested_course: c[5] || 'ADCA',
+        demo_class_date: c[6] || '',
+        consent_status: c[7] || 'SHEET_IMPORT',
+        lead_status: c[8] || 'NEW',
+        follow_up_date: c[9] || '',
+        remarks: c[10] || '',
+        created_at: istNow(),
+      };
+      if (idx >= 0) store.leads[idx] = rec;
+      else store.leads.push(rec);
+      imported++;
+    }
+  } else if (sheetName === 'LivePolls') {
+    for (let i = 1; i < rows.length; i++) {
+      const c = (rows[i] || []).map((x) => String(x ?? '').trim());
+      if (!c[0] || !c[1] || !c[2]) continue;
+      let opts: string[] = [];
+      try {
+        const p = JSON.parse(c[3] || '[]');
+        if (Array.isArray(p)) opts = p.map(String);
+      } catch {
+        opts = (c[3] || '').split('|').map((s) => s.trim()).filter(Boolean);
+      }
+      const existing = store.polls.find((p) => p.poll_id === c[0]);
+      if (existing) {
+        existing.poll_question = c[2];
+        existing.options = opts;
+        existing.status = c[4]?.toUpperCase() === 'OPEN' ? 'OPEN' : 'CLOSED';
+      } else {
+        store.polls.push({
+          poll_id: c[0],
+          event_id: c[1],
+          poll_question: c[2],
+          options: opts,
+          status: c[4]?.toUpperCase() === 'OPEN' ? 'OPEN' : 'CLOSED',
+          start_time: c[5] || istNow(),
+          votes: {},
+        });
+      }
+      imported++;
+    }
+  } else if (sheetName === 'Settings') {
+    const editableKeys = new Set([
+      'instituteName', 'instituteShortName', 'tagline', 'location', 'directorName', 'directorTitle',
+      'phone', 'whatsapp', 'websiteUrl', 'mapsUrl', 'privacyNotice', 'dataRetentionDays',
+      'defaultEventId', 'featuredCourseName', 'featuredCourseOneTimeFee', 'featuredCourseMonthlyFee',
+      'featuredCourseMonths', 'featuredCourseBenefitsJson', 'coursesCatalogJson',
+    ]);
+    for (let i = 1; i < rows.length; i++) {
+      const c = (rows[i] || []).map((x) => String(x ?? '').trim());
+      if (c[0] && editableKeys.has(c[0])) {
+        (store.settings as unknown as Record<string, string>)[c[0]] = c[1] ?? '';
+        if (c[0] === 'defaultEventId') store.defaultEventId = c[1] ?? '';
+        imported++;
+      }
+    }
+  }
+
+  return imported;
+}
+
+let lastStaticAutoPullMs = 0;
+let staticAutoPullInFlight = false;
+
+async function pullAllStaticGas(store: StaticStore, force = false): Promise<Record<string, number>> {
+  const url = (store.settings.gasWebhookUrl || ENV_GAS_URL || '').trim();
+  if (!url) return {};
+  if (!force && store.settings.googleSheetsAutoPull === '0') return {};
+  const now = Date.now();
+  if (!force && (staticAutoPullInFlight || now - lastStaticAutoPullMs < 25_000)) return {};
+
+  staticAutoPullInFlight = true;
+  lastStaticAutoPullMs = now;
+  try {
+    let sheetsMap: Record<string, string[][]> = {};
+    try {
+      const res = await callBrowserGasWebhook<{ ok: boolean; sheets?: Record<string, string[][]> }>(url, {
+        action: 'READ_ALL',
+        sheetNames: [...STATIC_SYNC_TABS],
+      });
+      sheetsMap = res.sheets || {};
+    } catch {
+      for (const tab of STATIC_SYNC_TABS) {
+        try {
+          const r = await callBrowserGasWebhook<{ ok: boolean; rows?: string[][] }>(url, {
+            action: 'READ_SHEET',
+            sheetName: tab,
+          });
+          if (Array.isArray(r.rows)) sheetsMap[tab] = r.rows;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    const counts: Record<string, number> = {};
+    for (const tab of STATIC_SYNC_TABS) {
+      counts[tab] = importRowsIntoStaticStore(store, tab, sheetsMap[tab] || []);
+    }
+    saveStore(store);
+    return counts;
+  } finally {
+    staticAutoPullInFlight = false;
+  }
+}
+
+function mirrorStaticRowToGas(store: StaticStore, sheetName: string, keyColumn: string, keyValue: string, row: unknown[]) {
+  const url = (store.settings.gasWebhookUrl || ENV_GAS_URL || '').trim();
+  if (!url) return;
+  void callBrowserGasWebhook(url, {
+    action: 'UPSERT_ROW',
+    sheetName,
+    keyColumn,
+    keyValue,
+    row: row.map((v) => String(v ?? '')),
+  }).catch(() => {});
 }
 
 function recomputeRanks(store: StaticStore, eventId: string): void {
@@ -592,7 +707,7 @@ function loadStore(): StaticStore {
   } catch {
     // rebuild fresh seed
   }
-  const fresh = createSeededStore();
+  const fresh = createEmptyStore();
   saveStore(fresh);
   return fresh;
 }
@@ -665,6 +780,7 @@ export async function handleStaticApiRequest<T>(
 
   // 1. PUBLIC BOOTSTRAP
   if (method === 'GET' && pathname === '/api/public/bootstrap') {
+    await pullAllStaticGas(store).catch(() => {});
     const reqEvId = params.get('eventId') || store.defaultEventId;
     const found =
       store.events.find((e) => e.event_id === reqEvId) ||
@@ -686,6 +802,7 @@ export async function handleStaticApiRequest<T>(
 
   // 2. PUBLIC GLOBAL LEADERBOARD
   if (method === 'GET' && pathname === '/api/public/leaderboard') {
+    await pullAllStaticGas(store).catch(() => {});
     const entries = buildLeaderboardEntries(store);
     const totalSubmissions = store.submissions.length;
     const avgPct =
@@ -848,7 +965,7 @@ export async function handleStaticApiRequest<T>(
     const recoveryCode = String(Math.floor(100000 + Math.random() * 900000));
     const sessToken = `gh_stu_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
-    store.students.push({
+    const regRecord: StaticStudent = {
       student_id: studentId,
       event_id: eventId,
       full_name: fullName,
@@ -866,9 +983,16 @@ export async function handleStaticApiRequest<T>(
       guardian_consent: body.guardianConsent ? 1 : 0,
       guardian_name: String(body.guardianName || ''),
       recovery_code: recoveryCode,
-    });
+    };
+    store.students.push(regRecord);
     store.studentSessions[sessToken] = { studentId, eventId };
     saveStore(store);
+    mirrorStaticRowToGas(store, 'Students', 'StudentID', studentId, [
+      regRecord.student_id, regRecord.event_id, regRecord.full_name, regRecord.mobile_number,
+      regRecord.email, regRecord.institution, regRecord.course, regRecord.semester,
+      regRecord.city, regRecord.interested_course, regRecord.knowledge_level,
+      regRecord.registration_time, 'YES', regRecord.marketing_consent ? 'YES' : 'NO',
+    ]);
 
     return {
       studentId,
@@ -904,7 +1028,7 @@ export async function handleStaticApiRequest<T>(
   // 8. PUBLIC LEAD
   if (method === 'POST' && pathname === '/api/public/lead') {
     const leadId = `LEAD-${Date.now().toString().slice(-6)}`;
-    store.leads.unshift({
+    const leadRec: StaticLead = {
       lead_id: leadId,
       student_id: String(body.studentId || ''),
       event_id: String(body.eventId || ''),
@@ -917,8 +1041,14 @@ export async function handleStaticApiRequest<T>(
       follow_up_date: dateOffset(1),
       remarks: String(body.remarks || ''),
       created_at: istNow(),
-    });
+    };
+    store.leads.unshift(leadRec);
     saveStore(store);
+    mirrorStaticRowToGas(store, 'AdmissionLeads', 'LeadID', leadId, [
+      leadRec.lead_id, leadRec.student_id, leadRec.event_id, leadRec.student_name, leadRec.mobile,
+      leadRec.interested_course, leadRec.demo_class_date, leadRec.consent_status, leadRec.lead_status,
+      leadRec.follow_up_date, leadRec.remarks,
+    ]);
     return { leadId, message: 'Your free demo class enquiry has been recorded!' } as T;
   }
 
@@ -1131,7 +1261,7 @@ export async function handleStaticApiRequest<T>(
     const year = new Date().getFullYear();
     const nextSeq = () => String(store.certificates.length + 1).padStart(5, '0');
     const pCertId = `MECI-${evCode}-${year}-${nextSeq()}`;
-    store.certificates.push({
+    const pCert: CertificateRecord = {
       certificate_id: pCertId,
       student_id: st.student_id,
       event_id: ev.event_id,
@@ -1142,10 +1272,15 @@ export async function handleStaticApiRequest<T>(
       download_request_count: 0,
       last_download_request: '',
       certificate_status: 'VALID',
-    });
+    };
+    store.certificates.push(pCert);
+    mirrorStaticRowToGas(store, 'Certificates', 'CertificateID', pCert.certificate_id, [
+      pCert.certificate_id, pCert.student_id, pCert.event_id, pCert.student_name, pCert.certificate_type,
+      pCert.issue_date, pCert.verification_token, '', 0, '', 'VALID',
+    ]);
     if (pct >= (ev.excellence_threshold || 80)) {
       const eCertId = `MECI-${evCode}-${year}-${nextSeq()}`;
-      store.certificates.push({
+      const eCert: CertificateRecord = {
         certificate_id: eCertId,
         student_id: st.student_id,
         event_id: ev.event_id,
@@ -1156,7 +1291,22 @@ export async function handleStaticApiRequest<T>(
         download_request_count: 0,
         last_download_request: '',
         certificate_status: 'VALID',
-      });
+      };
+      store.certificates.push(eCert);
+      mirrorStaticRowToGas(store, 'Certificates', 'CertificateID', eCert.certificate_id, [
+        eCert.certificate_id, eCert.student_id, eCert.event_id, eCert.student_name, eCert.certificate_type,
+        eCert.issue_date, eCert.verification_token, '', 0, '', 'VALID',
+      ]);
+    }
+
+    const latestSub = store.submissions.find((s) => s.submission_id === subId);
+    if (latestSub) {
+      mirrorStaticRowToGas(store, 'QuizSubmissions', 'SubmissionID', subId, [
+        latestSub.submission_id, latestSub.student_id, latestSub.event_id, latestSub.total_questions,
+        latestSub.attempted, latestSub.correct, latestSub.incorrect, latestSub.unattempted,
+        latestSub.obtained_marks, latestSub.total_marks, latestSub.percentage, latestSub.start_time,
+        latestSub.submission_time, latestSub.time_taken_seconds, latestSub.rank_num ?? '', latestSub.performance,
+      ]);
     }
 
     saveStore(store);
@@ -1271,10 +1421,46 @@ export async function handleStaticApiRequest<T>(
     if (method === 'GET' && pathname === '/api/admin/settings') {
       return { settings: store.settings } as T;
     }
-    if (method === 'PATCH' && pathname === '/api/admin/settings') {
-      store.settings = { ...store.settings, ...(body as Partial<PublicSettings>) };
+    if ((method === 'PATCH' || method === 'PUT') && pathname === '/api/admin/settings') {
+      const incoming = (body.settings && typeof body.settings === 'object' ? body.settings : body) as Partial<PublicSettings>;
+      store.settings = { ...store.settings, ...incoming };
+      if (incoming.defaultEventId !== undefined) store.defaultEventId = String(incoming.defaultEventId || '');
       saveStore(store);
-      return { settings: store.settings } as T;
+      return { ok: true, settings: store.settings } as T;
+    }
+
+    if (method === 'GET' && pathname === '/api/admin/sheets/snapshot') {
+      return { sheets: buildStaticSheetsSnapshot(store), exportedAt: istNow() } as T;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/sheets/import-rows') {
+      const imported = importRowsIntoStaticStore(store, String(body.sheetName || ''), (body.rows as unknown[][]) || []);
+      saveStore(store);
+      return { ok: true, imported } as T;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/gas/test') {
+      const url = String(body.gasWebhookUrl || store.settings.gasWebhookUrl || '').trim();
+      const res = await callBrowserGasWebhook(url, { action: 'PING' });
+      return res as T;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/gas/sync-all') {
+      const url = String(store.settings.gasWebhookUrl || '').trim();
+      const sheets = buildStaticSheetsSnapshot(store);
+      const res = await callBrowserGasWebhook(url, { action: 'BATCH_SYNC', sheets });
+      return res as T;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/gas/pull-sheet') {
+      const url = String(store.settings.gasWebhookUrl || '').trim();
+      const res = await callBrowserGasWebhook(url, { action: 'READ_SHEET', sheetName: String(body.sheetName || '') });
+      return res as T;
+    }
+
+    if (method === 'POST' && pathname === '/api/admin/gas/pull-all') {
+      const importedCounts = await pullAllStaticGas(store, true);
+      return { ok: true, importedCounts, fetchedAt: istNow() } as T;
     }
 
     if (method === 'GET' && pathname === '/api/admin/events') {
@@ -1287,7 +1473,7 @@ export async function handleStaticApiRequest<T>(
         event_name: String(body.eventName || 'AI & Digital Skills Workshop'),
         institution_name: String(body.institutionName || 'Partner Institution'),
         event_date: String(body.eventDate || dateOffset(0)),
-        duration: String(body.duration || '1 Hour'),
+        duration: String(body.duration ?? '').trim(),
         instructor: String(body.instructor || store.settings.directorName),
         registration_status: 'OPEN',
         workshop_status: 'LIVE',
@@ -1312,8 +1498,13 @@ export async function handleStaticApiRequest<T>(
         created_at: istNow(),
       };
       store.events.unshift(ev);
+      if (!store.defaultEventId) store.defaultEventId = evId;
       store.eventQuestions[evId] = QUESTION_BANK_100.slice(0, 15).map((q) => q.questionId);
       saveStore(store);
+      mirrorStaticRowToGas(store, 'Events', 'EventID', evId, [
+        ev.event_id, ev.event_name, ev.institution_name, ev.event_date, ev.duration, ev.instructor,
+        ev.registration_status, ev.workshop_status, ev.quiz_status, ev.certificate_status, ev.created_at,
+      ]);
       return { event: ev } as T;
     }
 
@@ -1322,13 +1513,35 @@ export async function handleStaticApiRequest<T>(
       const evId = decodeURIComponent(evPatchMatch[1]);
       const ev = store.events.find((e) => e.event_id === evId);
       if (!ev) httpError(404, 'Event not found.');
-      Object.assign(ev, body);
+      const fieldMap: Record<string, keyof WorkshopEvent> = {
+        eventName: 'event_name',
+        institutionName: 'institution_name',
+        eventDate: 'event_date',
+        duration: 'duration',
+        instructor: 'instructor',
+        registrationStatus: 'registration_status',
+        workshopStatus: 'workshop_status',
+        quizStatus: 'quiz_status',
+        certificateStatus: 'certificate_status',
+      };
+      Object.entries(body).forEach(([k, v]) => {
+        const mapped = fieldMap[k] || (k as keyof WorkshopEvent);
+        if (mapped in ev) {
+          (ev as unknown as Record<string, unknown>)[mapped] = typeof v === 'boolean' ? (v ? 1 : 0) : v;
+        }
+      });
+      if (body.makeDefault) store.defaultEventId = evId;
       saveStore(store);
+      mirrorStaticRowToGas(store, 'Events', 'EventID', evId, [
+        ev.event_id, ev.event_name, ev.institution_name, ev.event_date, ev.duration, ev.instructor,
+        ev.registration_status, ev.workshop_status, ev.quiz_status, ev.certificate_status, ev.created_at,
+      ]);
       return { event: ev } as T;
     }
     if (method === 'DELETE' && evPatchMatch) {
       const evId = decodeURIComponent(evPatchMatch[1]);
       store.events = store.events.filter((e) => e.event_id !== evId);
+      if (store.defaultEventId === evId) store.defaultEventId = store.events[0]?.event_id || '';
       saveStore(store);
       return { ok: true } as T;
     }
@@ -1451,17 +1664,6 @@ export async function handleStaticApiRequest<T>(
             (lvl) => store.students.filter((s) => s.knowledge_level === lvl).length
           ),
         },
-      } as T;
-    }
-
-    if (method === 'POST' && pathname === '/api/admin/demo/seed') {
-      const fresh = createSeededStore();
-      fresh.adminTokens = store.adminTokens;
-      saveStore(fresh);
-      return {
-        eventsSeeded: fresh.events.length,
-        studentsSeeded: fresh.students.length,
-        certificatesSeeded: fresh.certificates.length,
       } as T;
     }
 

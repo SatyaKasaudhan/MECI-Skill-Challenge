@@ -386,6 +386,7 @@ export function initializeDatabase() {
     dataRetentionDays: '365',
     defaultEventId: '',
     gasWebhookUrl: '',
+    googleSheetsAutoPull: '1',
     featuredCourseName: 'ADCA – 12 Months',
     featuredCourseOneTimeFee: '6400',
     featuredCourseMonthlyFee: '800',
@@ -454,24 +455,25 @@ export function initializeDatabase() {
     "UPDATE settings SET setting_value = 'https://marvellous-eucation.odoo.com/' WHERE setting_key = 'websiteUrl' AND setting_value IN ('', 'https://marvellouseducation.in')"
   ).run();
 
-  // Replace legacy single empty placeholder event (SU-2026-001 with 0 students) with the 5-institution demo dataset
-  const evCount = (db.prepare('SELECT COUNT(*) as c FROM events').get() as { c: number }).c;
+  // Remove legacy placeholder event and purge any pre-seeded DEMO-* records once
   const legacyPlaceholder = db
     .prepare("SELECT event_id FROM events WHERE event_id = 'SU-2026-001'")
     .get() as { event_id: string } | undefined;
   const studentTotal = (db.prepare('SELECT COUNT(*) as c FROM students').get() as { c: number }).c;
-  const demoClearedFlag = (
-    db.prepare("SELECT setting_value FROM settings WHERE setting_key = 'demoClearedByAdmin'").get() as
+  if (legacyPlaceholder && studentTotal === 0) {
+    db.prepare("DELETE FROM events WHERE event_id = 'SU-2026-001'").run();
+    db.prepare("UPDATE settings SET setting_value = '' WHERE setting_key = 'defaultEventId' AND setting_value = 'SU-2026-001'").run();
+  }
+
+  const demoPurgedFlag = (
+    db.prepare("SELECT setting_value FROM settings WHERE setting_key = 'demoPurgedByUserRequest'").get() as
       | { setting_value: string }
       | undefined
   )?.setting_value;
-
-  if (evCount === 1 && legacyPlaceholder && studentTotal === 0) {
-    db.prepare("DELETE FROM events WHERE event_id = 'SU-2026-001'").run();
-    db.prepare("UPDATE settings SET setting_value = '' WHERE setting_key = 'defaultEventId' AND setting_value = 'SU-2026-001'").run();
-    seedDemoData();
-  } else if (evCount === 0 && demoClearedFlag !== '1') {
-    seedDemoData();
+  if (demoPurgedFlag !== '1') {
+    clearDemoInstitutions(db);
+    db.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('demoClearedByAdmin', '1')").run();
+    db.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('demoPurgedByUserRequest', '1')").run();
   }
 
   // Clean up expired sessions on startup

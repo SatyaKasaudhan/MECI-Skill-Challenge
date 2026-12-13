@@ -153,23 +153,7 @@ function setupDatabase() {
     }
   });
 
-  // Seed an editable sample workshop event only if Events sheet has no rows yet
-  const evSheet = ss.getSheetByName(CONFIG.SHEETS.EVENTS);
-  if (evSheet.getLastRow() < 2) {
-    evSheet.appendRow([
-      'MECI-2026-001',
-      'AI, Digital Skills & Future Career Opportunities',
-      'Host Institution Name (Update in Admin)',
-      Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd'),
-      '1 Hour',
-      'Satya Kasaudhan',
-      'OPEN',
-      'LIVE',
-      'LOCKED',
-      'AUTO',
-      istNow_(),
-    ]);
-  }
+  // Events sheet starts clean; create workshops dynamically from the MECI Admin Console or directly in this sheet.
 
   // Seed default settings
   const setSheet = ss.getSheetByName(CONFIG.SHEETS.SETTINGS);
@@ -501,6 +485,9 @@ function doPost(e) {
       case 'READ_SHEET':
         result = syncReadSheet_(payload);
         break;
+      case 'READ_ALL':
+        result = syncReadAllSheets_(payload);
+        break;
       case 'BATCH_SYNC':
         result = syncBatchAll_(payload);
         break;
@@ -618,6 +605,28 @@ function syncReadSheet_(payload) {
     return { ok: false, error: 'Invalid sheet name' };
   }
   return { ok: true, sheetName: payload.sheetName, rows: getSheetMatrix_(payload.sheetName) };
+}
+
+function syncReadAllSheets_(payload) {
+  if (!verifySyncOrAdmin_(payload)) {
+    return { ok: false, error: 'Unauthorized sync request.' };
+  }
+  const allowedSheets = getAllowedPublicSheets_();
+  const requested = Array.isArray(payload.sheetNames) && payload.sheetNames.length > 0
+    ? payload.sheetNames.filter(function (n) { return allowedSheets.indexOf(n) !== -1; })
+    : ['Events', 'Students', 'QuizSubmissions', 'Certificates', 'Questions', 'AdmissionLeads', 'LivePolls', 'Settings'];
+  const sheets = {};
+  requested.forEach(function (name) {
+    sheets[name] = getSheetMatrix_(name);
+  });
+  const ss = getSpreadsheet_();
+  return {
+    ok: true,
+    spreadsheetId: ss.getId(),
+    spreadsheetUrl: ss.getUrl(),
+    sheets: sheets,
+    fetchedAt: istNow_(),
+  };
 }
 
 function syncBatchAll_(payload) {
@@ -1170,7 +1179,7 @@ function createLeadApi_(data) {
   <h2 style="color:#DC2626; font-size:34px; margin:12px 0;">{{STUDENT_NAME}}</h2>
   <p>for successfully participating in the educational workshop on <strong>{{WORKSHOP_TITLE}}</strong></p>
   <p>conducted by Marvellous Education Computer Institute at <strong>{{INSTITUTION_NAME}}</strong> on <strong>{{DATE}}</strong>.</p>
-  <p>Workshop Duration: {{DURATION}} &nbsp;|&nbsp; Certificate ID: {{CERTIFICATE_ID}}</p>
+  <p>Certificate ID: {{CERTIFICATE_ID}}</p>
   <p style="margin-top:40px;"><strong>Satya Kasaudhan</strong><br/>Director, Marvellous Education Computer Institute<br/>Birdpur, Siddharthnagar, Uttar Pradesh</p>
 </body>
 </html>

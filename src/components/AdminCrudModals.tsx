@@ -116,7 +116,7 @@ export function EditEventModal({
     eventName: event?.event_name || '',
     institutionName: event?.institution_name || '',
     eventDate: event?.event_date || '',
-    duration: event?.duration || '1 Hour',
+    duration: event?.duration || '',
     instructor: event?.instructor || '',
     minorConsentRequired: event?.minor_consent_required === 1,
   }));
@@ -178,9 +178,9 @@ export function EditEventModal({
               />
             </div>
             <div>
-              <label className="block font-semibold mb-1">Duration</label>
+              <label className="block font-semibold mb-1">Duration (Optional)</label>
               <input
-                required
+                placeholder="e.g., 45 Mins, 2 Hours (optional)"
                 value={form.duration}
                 onChange={(e) => setForm({ ...form, duration: e.target.value })}
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014]"

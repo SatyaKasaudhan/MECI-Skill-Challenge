@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Award,
   Clock,
   Globe,
+  Menu,
   Moon,
   Pause,
   Play,
@@ -11,6 +12,7 @@ import {
   RefreshCw,
   Search,
   Sun,
+  X,
   Zap,
 } from 'lucide-react';
 import { Lang, PublicLeaderboardResponse, PublicSettings } from '../types';
@@ -89,6 +91,7 @@ export function PublicLeaderboardPage({
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [quickFilter, setQuickFilter] = useState<LeaderboardQuickFilter>('ALL');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const fetchLeaderboard = useCallback(
     async (isBackground = false) => {
@@ -161,21 +164,21 @@ export function PublicLeaderboardPage({
       : 0;
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC]">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#101014]/95 backdrop-blur border-b border-slate-200 dark:border-zinc-800">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+    <div className="min-h-screen w-full overflow-x-clip bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC]">
+      {/* Strict 3-Zone Top Bar Contract + Animated Mobile Drawer */}
+      <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#101014]/95 backdrop-blur-md border-b border-slate-200 dark:border-zinc-800">
+        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-4 sm:gap-8">
           <button
             onClick={() => onNavigate('/')}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#DC2626] rounded"
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#DC2626] rounded min-w-0"
           >
             <BrandLogo logoDataUrl={settings.logoDataUrl} size="sm" />
-            <span className="font-bold text-base sm:text-lg tracking-tight text-[#101014] dark:text-white whitespace-nowrap shrink-0">
+            <span className="font-bold text-sm sm:text-lg tracking-tight text-[#101014] dark:text-white whitespace-nowrap shrink-0">
               {t(lang, 'brandTitle')}
             </span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-zinc-300">
+          <nav className="hidden md:flex items-center gap-6 lg:gap-8 text-sm font-medium text-slate-600 dark:text-zinc-300">
             <button
               onClick={() => onNavigate('/')}
               className="hover:text-[#DC2626] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
@@ -203,18 +206,63 @@ export function PublicLeaderboardPage({
             </button>
           </nav>
 
-          <button
-            onClick={() => onStartParticipate(targetParticipateEventId)}
-            className="px-4 py-2.5 text-sm font-semibold text-white bg-[#DC2626] hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
-          >
-            {t(lang, 'participateNow')}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <motion.button
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => onStartParticipate(targetParticipateEventId)}
+              className="px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#DC2626] hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+            >
+              {t(lang, 'participateNow')}
+            </motion.button>
+            <button
+              type="button"
+              aria-label="Toggle navigation menu"
+              onClick={() => setMobileMenuOpen((p) => !p)}
+              className="md:hidden h-10 w-10 rounded-lg border border-slate-200 dark:border-zinc-700 inline-flex items-center justify-center"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
         </div>
+
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <motion.nav
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.22 }}
+              className="md:hidden overflow-hidden border-t border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#14141A]"
+            >
+              <div className="px-4 py-3 flex flex-col gap-1 text-sm font-semibold">
+                <button
+                  onClick={() => { setMobileMenuOpen(false); onNavigate('/'); }}
+                  className="py-2.5 px-3 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                >
+                  {t(lang, 'navWorkshop')}
+                </button>
+                <button
+                  onClick={() => { setMobileMenuOpen(false); onNavigate('/verify'); }}
+                  className="py-2.5 px-3 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-zinc-800"
+                >
+                  {t(lang, 'navVerify')}
+                </button>
+                <button
+                  onClick={() => { setMobileMenuOpen(false); onNavigate('/admin'); }}
+                  className="py-2.5 px-3 rounded-lg text-left text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/30"
+                >
+                  {t(lang, 'navAdmin')}
+                </button>
+              </div>
+            </motion.nav>
+          )}
+        </AnimatePresence>
       </header>
 
       {/* Utility Control Strip: Workshop Filter, Auto-Refresh, Language & Theme */}
       <div className="border-b border-slate-200/80 dark:border-zinc-800/80 bg-white dark:bg-[#16161B]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
             <label htmlFor="leaderboard-scope" className="font-semibold text-slate-600 dark:text-zinc-400 whitespace-nowrap">
               {lang === 'hi' ? 'वर्कशॉप चुनें:' : 'Workshop:'}
@@ -299,7 +347,7 @@ export function PublicLeaderboardPage({
         </div>
       </div>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-10">
+      <main className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-10 space-y-10">
         {/* Heading & Clean Unboxed Metadata */}
         <section className="space-y-5">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
@@ -862,7 +910,7 @@ export function PublicLeaderboardPage({
 
       {/* Clean Footer matching LandingPage */}
       <footer className="border-t border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#141419] py-10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <BrandLogo logoDataUrl={settings.logoDataUrl} size="sm" />
             <div>
