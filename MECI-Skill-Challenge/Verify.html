@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Certificate Verification — MECI</title>
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <h1>Certificate Verification</h1>
+      <p>Marvellous Education Computer Institute (MECI)</p>
+      <div id="verify-result">Checking certificate token...</div>
+    </section>
+  </main>
+  <script>
+    const token = "<?= token ?>";
+    google.script.run.withSuccessHandler(function(res) {
+      const el = document.getElementById('verify-result');
+      if (res && res.ok) {
+        el.innerText = 'VALID CERTIFICATE: ' + res.certificateId + ' — ' + res.studentName + ' (' + res.workshopName + ')';
+      } else {
+        el.innerText = 'Certificate Status: ' + (res ? res.status : 'NOT_FOUND');
+      }
+    }).verifyCertificateApi_(token);
+  </script>
+</body>
+</html>

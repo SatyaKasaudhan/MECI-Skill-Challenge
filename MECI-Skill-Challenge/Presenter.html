@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Projector Presentation — MECI Skill Challenge</title>
+  <?!= include('Styles'); ?>
+</head>
+<body class="dark">
+  <main class="presenter">
+    <h1>MECI Skill Challenge — Live Workshop</h1>
+    <p>Scan the QR code on screen to participate.</p>
+    <div id="leaderboard"></div>
+  </main>
+  <script>
+    google.script.run.withSuccessHandler(function(ev) {
+      if (!ev) return;
+      google.script.run.withSuccessHandler(function(rows) {
+        document.getElementById('leaderboard').innerText = JSON.stringify(rows, null, 2);
+      }).getPublicLeaderboard(ev.EventID);
+    }).getPublicEvent('');
+  </script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Admin Dashboard — MECI Skill Challenge</title>
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <main class="container">
+    <section class="card">
+      <h1>MECI Admin Console (Google Apps Script)</h1>
+      <p>Sign in with the passphrase configured via <code>setAdminPassphrase()</code> in Script Properties.</p>
+      <input type="password" id="pass" placeholder="Admin Passphrase" />
+      <button onclick="loginAdmin()">Sign In</button>
+      <div id="admin-out"></div>
+    </section>
+  </main>
+  <script>
+    function loginAdmin() {
+      const p = document.getElementById('pass').value;
+      google.script.run.withSuccessHandler(function(res) {
+        document.getElementById('admin-out').innerText = res.ok ? 'Authenticated!' : res.error;
+      }).verifyAdminLogin_(p);
+    }
+  </script>
+</body>
+</html>

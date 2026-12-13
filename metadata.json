@@ -1,0 +1,6 @@
+{
+  "name": "MECI Skill Challenge",
+  "description": "Interactive educational workshop, bilingual quiz competition, instant digital certificates, and analytics platform for Marvellous Education Computer Institute (MECI).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

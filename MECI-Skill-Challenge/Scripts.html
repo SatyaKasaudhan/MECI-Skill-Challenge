@@ -1,0 +1,7 @@
+<script>
+  google.script.run.withSuccessHandler(function(ev) {
+    const el = document.getElementById('app-root');
+    if (!ev) { el.innerText = 'No active workshop found. Run setupDatabase() in Apps Script.'; return; }
+    el.innerText = ev.EventName + ' @ ' + ev.InstitutionName + ' (' + ev.RegisteredCount + ' registered)';
+  }).getPublicEvent('');
+</script>

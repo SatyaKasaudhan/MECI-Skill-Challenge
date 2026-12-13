@@ -1,0 +1,719 @@
+import { useEffect, useState } from 'react';
+import {
+  Award,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  GraduationCap,
+  MapPin,
+  MessageCircle,
+  Phone,
+  Trophy,
+  XCircle,
+} from 'lucide-react';
+import { CertificateRecord, CourseItem, Lang, LeaderboardEntry, PublicSettings } from '../types';
+import { COURSES_LIST, t } from '../i18n';
+import { apiRequest, safeHttpUrl } from '../utils/api';
+import { generateCertificatePdf } from '../utils/certificatePdf';
+import { BrandLogo } from './BrandLogo';
+
+interface ResultPayload {
+  student: {
+    studentId: string;
+    fullName: string;
+    institution: string;
+    mobileNumber: string;
+    interestedCourse: string;
+  };
+  event: {
+    eventId: string;
+    eventName: string;
+    institutionName: string;
+    eventDate: string;
+    duration: string;
+    instructor: string;
+    leaderboardFinalized: boolean;
+    reviewReleased: boolean;
+    certificateStatus: string;
+  };
+  submission: {
+    submission_id: string;
+    total_questions: number;
+    attempted: number;
+    correct: number;
+    incorrect: number;
+    unattempted: number;
+    obtained_marks: number;
+    total_marks: number;
+    percentage: number;
+    time_taken_seconds: number;
+    rankDisplay: number | null;
+    performance: string;
+    performanceLabelHi: string;
+    feedbackEn: string;
+    feedbackHi: string;
+  };
+  certificates: CertificateRecord[];
+  answerReview: Array<{
+    question_id: string;
+    selected_option: string;
+    correct_option: string;
+    is_correct: number;
+    marks_awarded: number;
+    question_en: string;
+    question_hi: string;
+    explanation_en: string;
+    explanation_hi: string;
+  }>;
+  settings: PublicSettings;
+}
+
+interface ResultPageProps {
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  studentToken: string;
+  onBackToDashboard: () => void;
+}
+
+export function ResultPage({ lang, setLang, studentToken, onBackToDashboard }: ResultPageProps) {
+  const [data, setData] = useState<ResultPayload | null>(null);
+  const [error, setError] = useState('');
+  const [downloadingId, setDownloadingId] = useState('');
+  const [downloadNote, setDownloadNote] = useState('');
+  const [showReview, setShowReview] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [showAllCourses, setShowAllCourses] = useState(false);
+
+  // Optional Admission Enquiry / Demo Class Booking state
+  const [demoCourse, setDemoCourse] = useState('ADCA');
+  const [demoDate, setDemoDate] = useState('');
+  const [demoRemarks, setDemoRemarks] = useState('');
+  const [leadSuccess, setLeadSuccess] = useState('');
+  const [leadError, setLeadError] = useState('');
+  const [leadSubmitting, setLeadSubmitting] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await apiRequest<ResultPayload>('/api/student/result', { token: studentToken });
+        setData(res);
+        if (res.student.interestedCourse && res.student.interestedCourse !== 'Not Decided') {
+          setDemoCourse(res.student.interestedCourse);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to load quiz result.');
+      }
+    })();
+  }, [studentToken]);
+
+  const handleDownloadCertificate = async (cert: CertificateRecord) => {
+    if (!data) return;
+    setDownloadingId(cert.certificate_id);
+    setDownloadNote('');
+    try {
+      await apiRequest('/api/student/certificate/download-log', {
+        method: 'POST',
+        token: studentToken,
+        body: { certificateId: cert.certificate_id },
+      });
+
+      const rankLabel =
+        cert.certificate_type === 'Certificate of Achievement' && data.submission.rankDisplay
+          ? `RANK #${data.submission.rankDisplay} — TOP PERFORMER`
+          : cert.certificate_type === 'Certificate of Excellence'
+          ? `SCORED ${data.submission.percentage}% — DISTINCTION`
+          : undefined;
+
+      await generateCertificatePdf({
+        certificateId: cert.certificate_id,
+        certificateType: cert.certificate_type,
+        studentName: cert.student_name,
+        workshopTitle: data.event.eventName,
+        institutionName: data.event.institutionName,
+        eventDate: data.event.eventDate,
+        duration: data.event.duration,
+        issueDate: cert.issue_date,
+        verificationToken: cert.verification_token,
+        instituteName: data.settings.instituteName,
+        location: data.settings.location,
+        directorName: data.settings.directorName,
+        directorTitle: data.settings.directorTitle,
+        logoUrl: data.settings.logoDataUrl || undefined,
+        signatureUrl: data.settings.signatureDataUrl || undefined,
+        sealUrl: data.settings.sealDataUrl || undefined,
+        rankLabel,
+      });
+
+      // Accurate messaging: never claim file was saved to device storage since browsers only expose download request
+      setDownloadNote(
+        `Certificate PDF (${cert.certificate_id}) generated and download requested. Please check your browser downloads or re-download anytime.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate certificate PDF.');
+    } finally {
+      setDownloadingId('');
+    }
+  };
+
+  const openLeaderboard = async () => {
+    if (!data) return;
+    setShowLeaderboard((prev) => !prev);
+    if (leaderboard.length === 0) {
+      try {
+        const res = await apiRequest<{ top10: LeaderboardEntry[] }>(
+          `/api/public/leaderboard/${data.event.eventId}`
+        );
+        setLeaderboard(res.top10);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleBookDemo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!data) return;
+    setLeadError('');
+    setLeadSuccess('');
+    setLeadSubmitting(true);
+    try {
+      const res = await apiRequest<{ leadId: string; message: string }>('/api/public/lead', {
+        method: 'POST',
+        body: {
+          studentId: data.student.studentId,
+          eventId: data.event.eventId,
+          studentName: data.student.fullName,
+          mobile: data.student.mobileNumber,
+          interestedCourse: demoCourse,
+          demoClassDate: demoDate,
+          remarks: demoRemarks,
+        },
+      });
+      setLeadSuccess(`${res.message} (Reference: ${res.leadId})`);
+      setDemoRemarks('');
+    } catch (err) {
+      setLeadError(err instanceof Error ? err.message : 'Unable to submit enquiry.');
+    } finally {
+      setLeadSubmitting(false);
+    }
+  };
+
+  if (error && !data) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#101014] flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <p className="text-sm text-[#DC2626] font-medium">{error}</p>
+          <button onClick={onBackToDashboard} className="px-4 py-2 bg-[#101014] text-white rounded-lg text-sm">
+            Back to Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#101014] flex items-center justify-center p-6">
+        <p className="text-sm text-slate-600 dark:text-zinc-400">Loading your scored result...</p>
+      </div>
+    );
+  }
+
+  const { student, event, submission, certificates, answerReview, settings } = data;
+  const pct = Math.min(100, Math.max(0, Number(submission.percentage)));
+  const radius = 56;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (pct / 100) * circumference;
+
+  const formatDuration = (sec: number) => `${Math.floor(sec / 60)}m ${sec % 60}s`;
+
+  const oneTimeFee = Number(settings.featuredCourseOneTimeFee || 6400);
+  const monthlyFee = Number(settings.featuredCourseMonthlyFee || 800);
+  const months = Number(settings.featuredCourseMonths || 12);
+  const monthlyTotal = monthlyFee * months;
+
+  let featuredBenefits: string[] = [];
+  let coursesCatalog: CourseItem[] = [];
+  try { featuredBenefits = JSON.parse(settings.featuredCourseBenefitsJson || '[]'); } catch {}
+  try { coursesCatalog = JSON.parse(settings.coursesCatalogJson || '[]'); } catch {}
+
+  const cleanWa = (settings.whatsapp || '').replace(/\D/g, '');
+  const cleanPhone = (settings.phone || '').replace(/[^\d+]/g, '');
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#101014] text-[#101014] dark:text-[#F8FAFC] pb-16">
+      <header className="bg-white dark:bg-[#16161B] border-b border-slate-200 dark:border-zinc-800">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <BrandLogo logoDataUrl={settings.logoDataUrl} size="sm" />
+            <span className="font-bold text-sm sm:text-base whitespace-nowrap">{t(lang, 'resultHeading')}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
+              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px]"
+            >
+              {lang === 'en' ? 'हिंदी' : 'English'}
+            </button>
+            <button
+              onClick={onBackToDashboard}
+              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px]"
+            >
+              Dashboard
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 space-y-8">
+        {/* Result Summary Card with Circular Score Ring */}
+        <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+            {/* Circular SVG Score Chart */}
+            <div className="md:col-span-4 flex flex-col items-center justify-center">
+              <div className="relative w-40 h-40">
+                <svg className="w-full h-full -rotate-90" viewBox="0 0 140 140">
+                  <circle
+                    cx="70"
+                    cy="70"
+                    r={radius}
+                    fill="none"
+                    stroke="currentColor"
+                    className="text-slate-200 dark:text-zinc-800"
+                    strokeWidth="12"
+                  />
+                  <circle
+                    cx="70"
+                    cy="70"
+                    r={radius}
+                    fill="none"
+                    stroke={pct >= 75 ? '#16A34A' : pct >= 40 ? '#D4AF37' : '#DC2626'}
+                    strokeWidth="12"
+                    strokeLinecap="round"
+                    strokeDasharray={circumference}
+                    strokeDashoffset={dashOffset}
+                    style={{ transition: 'stroke-dashoffset 0.8s ease-out' }}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span className="font-mono text-3xl font-extrabold tabular-nums">{pct}%</span>
+                  <span className="text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                    {submission.obtained_marks} / {submission.total_marks}
+                  </span>
+                </div>
+              </div>
+              <p className="mt-3 text-base font-extrabold text-[#DC2626]">
+                {lang === 'hi' ? submission.performanceLabelHi : submission.performance}
+              </p>
+              {submission.rankDisplay ? (
+                <p className="text-xs font-mono font-bold text-[#B45309] dark:text-[#D4AF37] mt-0.5 tabular-nums">
+                  Final Rank: #{submission.rankDisplay}
+                </p>
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                  Rank published when finalized
+                </p>
+              )}
+            </div>
+
+            {/* Participant & Detailed Breakdown */}
+            <div className="md:col-span-8 space-y-5">
+              <div>
+                <p className="text-xs font-mono text-slate-500 dark:text-zinc-400 tabular-nums">
+                  {student.studentId} · {event.eventName}
+                </p>
+                <h1 className="text-2xl sm:text-3xl font-extrabold mt-1">{student.fullName}</h1>
+                <p className="text-sm text-slate-600 dark:text-zinc-300 mt-2 leading-relaxed">
+                  {lang === 'hi' ? submission.feedbackHi : submission.feedbackEn}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101014] border border-slate-200 dark:border-zinc-800">
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">Total / Attempted</p>
+                  <p className="font-mono text-lg font-bold tabular-nums mt-0.5">
+                    {submission.total_questions} / {submission.attempted}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101014] border border-slate-200 dark:border-zinc-800">
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">Correct / Incorrect</p>
+                  <p className="font-mono text-lg font-bold tabular-nums mt-0.5">
+                    <span className="text-emerald-600">{submission.correct}</span>
+                    <span className="text-slate-400 mx-1">/</span>
+                    <span className="text-[#DC2626]">{submission.incorrect}</span>
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#101014] border border-slate-200 dark:border-zinc-800">
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">Unattempted · Time</p>
+                  <p className="font-mono text-lg font-bold tabular-nums mt-0.5">
+                    {submission.unattempted} · {formatDuration(submission.time_taken_seconds)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  onClick={openLeaderboard}
+                  className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[42px]"
+                >
+                  <Trophy className="w-4 h-4 text-[#D4AF37]" />
+                  <span>{t(lang, 'viewLeaderboard')}</span>
+                </button>
+                {event.reviewReleased && (
+                  <button
+                    onClick={() => setShowReview((p) => !p)}
+                    className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold min-h-[42px]"
+                  >
+                    {showReview ? 'Hide Answer Review' : t(lang, 'reviewAnswers')}
+                  </button>
+                )}
+                <a
+                  href="#learning-journey"
+                  className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[42px]"
+                >
+                  <GraduationCap className="w-4 h-4 text-[#DC2626]" />
+                  <span>{t(lang, 'exploreCourses')}</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Certificates Download Section (Never gated by marketing/admission enquiry!) */}
+        <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xl font-extrabold flex items-center gap-2">
+                <Award className="w-5 h-5 text-[#D4AF37]" />
+                <span>Your Official MECI Certificates</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                Print-ready A4 Landscape PDF with unique QR verification code. Free to download and re-download anytime.
+              </p>
+            </div>
+          </div>
+
+          {downloadNote && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+              {downloadNote}
+            </div>
+          )}
+
+          {certificates.length === 0 ? (
+            <p className="text-sm text-slate-600 dark:text-zinc-400">
+              Certificates are currently held by the instructor and will become available once released.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {certificates.map((cert) => {
+                const revoked = cert.certificate_status === 'REVOKED';
+                return (
+                  <div
+                    key={cert.certificate_id}
+                    className="p-5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-[#FFFDF8] dark:bg-[#121217] flex flex-col justify-between gap-4"
+                  >
+                    <div>
+                      <p className="text-xs font-mono font-semibold text-[#B45309] dark:text-[#D4AF37] tabular-nums">
+                        {cert.certificate_id} · {cert.certificate_status}
+                      </p>
+                      <h3 className="text-lg font-bold text-[#101014] dark:text-white mt-1">
+                        {cert.certificate_type}
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1">
+                        Issued to <strong>{cert.student_name}</strong> on {cert.issue_date}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        disabled={revoked || downloadingId === cert.certificate_id}
+                        onClick={() => handleDownloadCertificate(cert)}
+                        className="flex-1 px-4 py-3 bg-[#DC2626] hover:bg-red-700 disabled:opacity-50 text-white text-sm font-bold rounded-lg inline-flex items-center justify-center gap-2 min-h-[44px]"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>
+                          {revoked
+                            ? 'Revoked'
+                            : downloadingId === cert.certificate_id
+                            ? 'Generating PDF...'
+                            : t(lang, 'downloadCert')}
+                        </span>
+                      </button>
+                      <a
+                        href={`/verify?token=${encodeURIComponent(cert.verification_token)}`}
+                        className="px-3.5 py-3 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1 min-h-[44px]"
+                      >
+                        <span>Verify</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Optional Live Leaderboard Panel */}
+        {showLeaderboard && (
+          <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
+            <h2 className="text-lg font-bold">Top 10 Workshop Leaderboard (Privacy-Protected)</h2>
+            {leaderboard.length === 0 ? (
+              <p className="text-sm text-slate-500">No submissions ranked yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="text-xs text-slate-500 border-b border-slate-200 dark:border-zinc-800">
+                    <tr>
+                      <th className="py-2 pr-4">Rank</th>
+                      <th className="py-2 pr-4">Participant</th>
+                      <th className="py-2 pr-4 text-right">Score</th>
+                      <th className="py-2 pr-4 text-right">Accuracy</th>
+                      <th className="py-2 text-right">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800">
+                    {leaderboard.map((row) => (
+                      <tr key={row.rank}>
+                        <td className="py-2.5 pr-4 font-mono font-bold tabular-nums">
+                          {row.rank === 1 ? '1 (Gold)' : row.rank === 2 ? '2 (Silver)' : row.rank === 3 ? '3 (Bronze)' : `#${row.rank}`}
+                        </td>
+                        <td className="py-2.5 pr-4 font-medium">{row.alias}</td>
+                        <td className="py-2.5 pr-4 text-right font-mono tabular-nums">
+                          {row.score}/{row.totalMarks}
+                        </td>
+                        <td className="py-2.5 pr-4 text-right font-mono tabular-nums">{row.percentage}%</td>
+                        <td className="py-2.5 text-right font-mono tabular-nums">{formatDuration(row.timeTakenSeconds)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Answer Review Section (when released) */}
+        {showReview && answerReview.length > 0 && (
+          <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
+            <h2 className="text-lg font-bold">Answer Review &amp; Explanations</h2>
+            <div className="space-y-3">
+              {answerReview.map((item, idx) => (
+                <div
+                  key={item.question_id}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-zinc-800 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="text-sm font-bold">
+                      {idx + 1}. {lang === 'hi' ? item.question_hi : item.question_en}
+                    </p>
+                    {item.is_correct ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                    ) : (
+                      <XCircle className="w-5 h-5 text-[#DC2626] shrink-0" />
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-zinc-400">
+                    Your Answer: <strong>{item.selected_option || 'Unattempted'}</strong> · Correct Option:{' '}
+                    <strong className="text-emerald-700 dark:text-emerald-400">{item.correct_option}</strong>
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">
+                    {lang === 'hi' ? item.explanation_hi : item.explanation_en}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Separate Optional Admission Enquiry & Featured Course Section */}
+        <section
+          id="learning-journey"
+          className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-6"
+        >
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold text-[#DC2626]">OPTIONAL CAREER PROGRAMS · {settings.instituteName}</p>
+            <h2 className="text-2xl sm:text-3xl font-extrabold">{t(lang, 'journeyHeading')}</h2>
+            <p className="text-sm text-slate-600 dark:text-zinc-400 max-w-2xl">
+              Interested in building practical job-ready computer skills? Explore our structured training programs in Birdpur, Siddharthnagar, or book a free hands-on demo class.
+            </p>
+          </div>
+
+          {/* Featured ADCA Plan */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-7 p-6 rounded-xl bg-[#101014] text-white space-y-5">
+              <div>
+                <p className="text-xs font-semibold text-[#D4AF37]">FEATURED DIPLOMA PROGRAM</p>
+                <h3 className="text-2xl font-extrabold mt-1">{settings.featuredCourseName}</h3>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl bg-zinc-900 border border-[#D4AF37]/60">
+                  <p className="text-xs text-zinc-400">One-Time Payment Option</p>
+                  <p className="font-mono text-2xl font-extrabold text-[#D4AF37] tabular-nums mt-1">
+                    ₹{oneTimeFee.toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-xs text-zinc-400 mt-1">Total 12-month fee paid upfront</p>
+                </div>
+                <div className="p-4 rounded-xl bg-zinc-900 border border-zinc-700">
+                  <p className="text-xs text-zinc-400">Monthly Payment Plan</p>
+                  <p className="font-mono text-2xl font-extrabold text-white tabular-nums mt-1">
+                    ₹{monthlyFee.toLocaleString('en-IN')}<span className="text-sm font-normal text-zinc-400">/month</span>
+                  </p>
+                  <p className="text-xs text-zinc-300 mt-1">
+                    For {months} months (Total monthly-plan cost: <strong>₹{monthlyTotal.toLocaleString('en-IN')}</strong>)
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-semibold text-zinc-400 mb-2.5">Included Student Benefits</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-zinc-200">
+                  {featuredBenefits.map((b) => (
+                    <div key={b} className="flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                      <span>{b}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Optional Free Demo Class / Admission Enquiry Form */}
+            <form
+              onSubmit={handleBookDemo}
+              className="lg:col-span-5 p-6 rounded-xl bg-slate-50 dark:bg-[#131318] border border-slate-200 dark:border-zinc-800 space-y-4"
+            >
+              <div>
+                <h3 className="text-lg font-bold">{t(lang, 'bookDemo')}</h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5">
+                  Optional enquiry — no obligation. Visit our lab and experience practical training firsthand.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Course of Interest</label>
+                <select
+                  value={demoCourse}
+                  onChange={(e) => setDemoCourse(e.target.value)}
+                  className="w-full h-11 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-[#101014] text-sm"
+                >
+                  {COURSES_LIST.filter((c) => c !== 'Not Decided').map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Preferred Demo Class Date (Optional)</label>
+                <input
+                  type="date"
+                  value={demoDate}
+                  onChange={(e) => setDemoDate(e.target.value)}
+                  className="w-full h-11 px-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-[#101014] text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1">Questions or Preferred Batch Timing</label>
+                <textarea
+                  rows={2}
+                  value={demoRemarks}
+                  onChange={(e) => setDemoRemarks(e.target.value)}
+                  placeholder="e.g., Morning batch after college"
+                  className="w-full p-3 rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-[#101014] text-sm"
+                />
+              </div>
+
+              {leadError && <p className="text-xs font-medium text-[#DC2626]">{leadError}</p>}
+              {leadSuccess && <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{leadSuccess}</p>}
+
+              <button
+                type="submit"
+                disabled={leadSubmitting}
+                className="w-full py-3 bg-[#DC2626] hover:bg-red-700 text-white font-bold text-sm rounded-lg min-h-[44px]"
+              >
+                {leadSubmitting ? 'Submitting...' : 'Book a Free Demo Class / Enquire'}
+              </button>
+            </form>
+          </div>
+
+          {/* Highlighted Courses Toggle Grid */}
+          <div className="pt-2">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-base font-bold">Courses Offered at MECI</h3>
+              <button
+                type="button"
+                onClick={() => setShowAllCourses((p) => !p)}
+                className="text-xs font-semibold text-[#DC2626] hover:underline"
+              >
+                {showAllCourses ? 'Show Compact' : 'Explore All Courses'}
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {(showAllCourses ? coursesCatalog : coursesCatalog.slice(0, 6)).map((c) => (
+                <div
+                  key={c.name}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/70 dark:bg-[#131318]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="font-bold text-sm">{c.name}</h4>
+                    <span className="text-xs font-mono text-slate-500">{c.duration}</span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1.5 leading-relaxed">{c.highlight}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Direct Contact CTAs */}
+          <div className="pt-4 border-t border-slate-200 dark:border-zinc-800 flex flex-wrap gap-2.5">
+            {cleanWa && (
+              <a
+                href={`https://wa.me/${cleanWa}?text=${encodeURIComponent(`Hello MECI, I participated in ${event.eventName} (${student.studentId}) and would like admission details.`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 min-h-[42px]"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Contact on WhatsApp</span>
+              </a>
+            )}
+            {cleanPhone && (
+              <a
+                href={`tel:${cleanPhone}`}
+                className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[42px]"
+              >
+                <Phone className="w-4 h-4" />
+                <span>Call Institute</span>
+              </a>
+            )}
+            {safeHttpUrl(settings.mapsUrl) && (
+              <a
+                href={safeHttpUrl(settings.mapsUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[42px]"
+              >
+                <MapPin className="w-4 h-4" />
+                <span>Get Directions</span>
+              </a>
+            )}
+            {safeHttpUrl(settings.websiteUrl) && (
+              <a
+                href={safeHttpUrl(settings.websiteUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[42px]"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Visit Official Website</span>
+              </a>
+            )}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
