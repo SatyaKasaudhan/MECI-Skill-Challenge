@@ -580,6 +580,75 @@ app.post('/api/public/recover', rateLimit('recover', 12, 60_000), (req, res) => 
   });
 });
 
+app.get('/api/public/leaderboard', (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT q.student_id, q.event_id, s.full_name, e.institution_name, e.event_name,
+              q.obtained_marks, q.total_marks, q.percentage, q.time_taken_seconds,
+              q.submission_time, q.performance
+       FROM quiz_submissions q
+       JOIN students s ON s.student_id = q.student_id
+       JOIN events e ON e.event_id = q.event_id
+       WHERE e.is_archived = 0
+       ORDER BY q.percentage DESC, q.obtained_marks DESC, q.time_taken_seconds ASC, q.submitted_at_ms ASC
+       LIMIT 25`
+    )
+    .all() as Array<Record<string, unknown>>;
+
+  const totalParticipants = (
+    db
+      .prepare(
+        `SELECT COUNT(*) as c FROM students s
+         JOIN events e ON e.event_id = s.event_id
+         WHERE e.is_archived = 0`
+      )
+      .get() as { c: number }
+  ).c;
+
+  const agg = db
+    .prepare(
+      `SELECT COUNT(*) as totalSubmissions,
+              COALESCE(AVG(q.percentage), 0) as avgPct,
+              COALESCE(MAX(q.percentage), 0) as maxPct,
+              COALESCE(MIN(q.time_taken_seconds), 0) as fastestSec
+       FROM quiz_submissions q
+       JOIN events e ON e.event_id = q.event_id
+       WHERE e.is_archived = 0`
+    )
+    .get() as { totalSubmissions: number; avgPct: number; maxPct: number; fastestSec: number };
+
+  const entries = rows.map((r, i) => ({
+    rank: i + 1,
+    alias: maskStudentName(String(r.full_name)),
+    participantCode: String(r.student_id).slice(-5),
+    eventId: String(r.event_id),
+    eventName: String(r.event_name),
+    institutionName: String(r.institution_name),
+    score: Number(r.obtained_marks),
+    totalMarks: Number(r.total_marks),
+    percentage: Number(r.percentage),
+    timeTakenSeconds: Number(r.time_taken_seconds),
+    performance: String(r.performance),
+    submissionTime: String(r.submission_time || ''),
+  }));
+
+  res.json({
+    scope: 'ALL',
+    eventId: 'ALL',
+    eventName: 'All Active MECI Skill Challenge Workshops',
+    institutionName: 'All Participating Institutions',
+    leaderboardFinalized: false,
+    totalParticipants,
+    totalSubmissions: agg.totalSubmissions,
+    averagePercentage: Math.round(agg.avgPct * 10) / 10,
+    highestPercentage: Math.round(agg.maxPct * 10) / 10,
+    fastestTimeSeconds: agg.totalSubmissions > 0 ? agg.fastestSec : null,
+    updatedAt: istNow(),
+    top10: entries.slice(0, 10),
+    entries,
+  });
+});
+
 app.get('/api/public/leaderboard/:eventId', (req, res) => {
   const eventId = req.params.eventId;
   const event = db.prepare('SELECT * FROM events WHERE event_id = ?').get(eventId) as Record<string, unknown> | undefined;
@@ -593,34 +662,57 @@ app.get('/api/public/leaderboard/:eventId', (req, res) => {
        JOIN students s ON s.student_id = q.student_id
        WHERE q.event_id = ?
        ORDER BY q.obtained_marks DESC, q.time_taken_seconds ASC, q.submitted_at_ms ASC
-       LIMIT 10`
+       LIMIT 25`
     )
     .all(eventId) as Array<Record<string, unknown>>;
 
   const totalParticipants = (
     db.prepare('SELECT COUNT(*) as c FROM students WHERE event_id = ?').get(eventId) as { c: number }
   ).c;
-  const totalSubmissions = (
-    db.prepare('SELECT COUNT(*) as c FROM quiz_submissions WHERE event_id = ?').get(eventId) as { c: number }
-  ).c;
+
+  const agg = db
+    .prepare(
+      `SELECT COUNT(*) as totalSubmissions,
+              COALESCE(AVG(percentage), 0) as avgPct,
+              COALESCE(MAX(percentage), 0) as maxPct,
+              COALESCE(MIN(time_taken_seconds), 0) as fastestSec
+       FROM quiz_submissions
+       WHERE event_id = ?`
+    )
+    .get(eventId) as { totalSubmissions: number; avgPct: number; maxPct: number; fastestSec: number };
+
+  const entries = rows.map((r, i) => ({
+    rank: i + 1,
+    alias: maskStudentName(String(r.full_name)),
+    participantCode: String(r.student_id).slice(-5),
+    eventId,
+    eventName: String(event.event_name),
+    institutionName: String(event.institution_name),
+    score: Number(r.obtained_marks),
+    totalMarks: Number(r.total_marks),
+    percentage: Number(r.percentage),
+    timeTakenSeconds: Number(r.time_taken_seconds),
+    performance: String(r.performance),
+    submissionTime: String(r.submission_time || ''),
+  }));
 
   res.json({
+    scope: 'EVENT',
     eventId,
     eventName: event.event_name,
     institutionName: event.institution_name,
+    eventDate: event.event_date,
+    workshopStatus: event.workshop_status,
+    quizStatus: event.quiz_status,
     leaderboardFinalized: Number(event.leaderboard_finalized) === 1,
     totalParticipants,
-    totalSubmissions,
-    top10: rows.map((r, i) => ({
-      rank: i + 1,
-      alias: maskStudentName(String(r.full_name)),
-      participantCode: String(r.student_id).slice(-5),
-      score: Number(r.obtained_marks),
-      totalMarks: Number(r.total_marks),
-      percentage: Number(r.percentage),
-      timeTakenSeconds: Number(r.time_taken_seconds),
-      performance: String(r.performance),
-    })),
+    totalSubmissions: agg.totalSubmissions,
+    averagePercentage: Math.round(agg.avgPct * 10) / 10,
+    highestPercentage: Math.round(agg.maxPct * 10) / 10,
+    fastestTimeSeconds: agg.totalSubmissions > 0 ? agg.fastestSec : null,
+    updatedAt: istNow(),
+    top10: entries.slice(0, 10),
+    entries,
   });
 });
 

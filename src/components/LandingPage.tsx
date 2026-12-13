@@ -10,6 +10,7 @@ import {
   Presentation,
   ShieldCheck,
   Sun,
+  Trophy,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -124,9 +125,12 @@ export function LandingPage({
             <a href="#workshop" className="hover:text-[#DC2626] dark:hover:text-white transition-colors whitespace-nowrap shrink-0">
               {t(lang, 'navWorkshop')}
             </a>
-            <a href="#benefits" className="hover:text-[#DC2626] dark:hover:text-white transition-colors whitespace-nowrap shrink-0">
-              {t(lang, 'navBenefits')}
-            </a>
+            <button
+              onClick={() => onNavigate(event ? `/leaderboard/${encodeURIComponent(event.event_id)}` : '/leaderboard')}
+              className="hover:text-[#DC2626] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              {t(lang, 'navLeaderboard')}
+            </button>
             <a href="#certificate" className="hover:text-[#DC2626] dark:hover:text-white transition-colors whitespace-nowrap shrink-0">
               {t(lang, 'navCertificate')}
             </a>
@@ -218,6 +222,14 @@ export function LandingPage({
             >
               {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">{darkMode ? 'Light' : 'Dark'}</span>
+            </button>
+
+            <button
+              onClick={() => onNavigate(event ? `/leaderboard/${encodeURIComponent(event.event_id)}` : '/leaderboard')}
+              className="h-9 px-2.5 rounded-md border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-200 hover:border-[#DC2626] inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Trophy className="w-3.5 h-3.5 text-[#D4AF37]" />
+              <span>{t(lang, 'navLeaderboard')}</span>
             </button>
 
             {event && (
@@ -596,6 +608,12 @@ export function LandingPage({
               >
                 Official MECI Website
               </a>
+              <button
+                onClick={() => onNavigate(event ? `/leaderboard/${encodeURIComponent(event.event_id)}` : '/leaderboard')}
+                className="hover:text-[#DC2626]"
+              >
+                Live Leaderboard
+              </button>
               <button onClick={() => onNavigate('/verify')} className="hover:text-[#DC2626]">
                 Certificate Verification
               </button>

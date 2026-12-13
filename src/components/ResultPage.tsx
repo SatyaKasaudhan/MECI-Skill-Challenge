@@ -73,9 +73,16 @@ interface ResultPageProps {
   setLang: (l: Lang) => void;
   studentToken: string;
   onBackToDashboard: () => void;
+  onOpenFullLeaderboard?: () => void;
 }
 
-export function ResultPage({ lang, setLang, studentToken, onBackToDashboard }: ResultPageProps) {
+export function ResultPage({
+  lang,
+  setLang,
+  studentToken,
+  onBackToDashboard,
+  onOpenFullLeaderboard,
+}: ResultPageProps) {
   const [data, setData] = useState<ResultPayload | null>(null);
   const [error, setError] = useState('');
   const [downloadingId, setDownloadingId] = useState('');
@@ -458,7 +465,20 @@ export function ResultPage({ lang, setLang, studentToken, onBackToDashboard }: R
         {/* Optional Live Leaderboard Panel */}
         {showLeaderboard && (
           <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
-            <h2 className="text-lg font-bold">Top 10 Workshop Leaderboard (Privacy-Protected)</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-bold">Top 10 Workshop Leaderboard (Privacy-Protected)</h2>
+              {onOpenFullLeaderboard && (
+                <button
+                  type="button"
+                  onClick={onOpenFullLeaderboard}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-[#D4AF37]" />
+                  <span>{lang === 'hi' ? 'पूरा लाइव लीडरबोर्ड खोलें' : 'Open Full Live Leaderboard'}</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             {leaderboard.length === 0 ? (
               <p className="text-sm text-slate-500">No submissions ranked yet.</p>
             ) : (

@@ -32,6 +32,7 @@ export const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     brandTitle: 'MECI Skill Challenge',
     tagline: 'Learn. Participate. Achieve.',
     navWorkshop: 'Workshop',
+    navLeaderboard: 'Leaderboard',
     navBenefits: 'Benefits',
     navCertificate: 'Certificate',
     navVerify: 'Verify',
@@ -95,11 +96,15 @@ export const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     journeyHeading: 'Your Learning Journey Starts Here!',
     verifyHeading: 'Certificate Verification',
     verifySub: 'Verify the authenticity of any certificate issued by Marvellous Education Computer Institute.',
+    leaderboardHeadingAll: 'MECI Skill Challenge Live Leaderboard',
+    leaderboardHeadingEvent: 'Workshop Live Leaderboard',
+    leaderboardSub: 'Top quiz performers ranked live by score and fastest completion time across MECI workshops.',
   },
   hi: {
     brandTitle: 'MECI स्किल चैलेंज',
     tagline: 'सीखें। भाग लें। हासिल करें।',
     navWorkshop: 'वर्कशॉप',
+    navLeaderboard: 'लीडरबोर्ड',
     navBenefits: 'लाभ',
     navCertificate: 'प्रमाणपत्र',
     navVerify: 'सत्यापन',
@@ -163,6 +168,9 @@ export const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     journeyHeading: 'आपकी सीखने की यात्रा यहीं से शुरू होती है!',
     verifyHeading: 'प्रमाणपत्र सत्यापन',
     verifySub: 'मार्वलस एजुकेशन कंप्यूटर इंस्टीट्यूट द्वारा जारी किसी भी प्रमाणपत्र की प्रामाणिकता जांचें।',
+    leaderboardHeadingAll: 'MECI स्किल चैलेंज लाइव लीडरबोर्ड',
+    leaderboardHeadingEvent: 'वर्कशॉप लाइव लीडरबोर्ड',
+    leaderboardSub: 'MECI वर्कशॉप क्विज के शीर्ष स्कोरर — उच्चतम अंक और सबसे तेज़ समय के आधार पर लाइव रैंकिंग।',
   },
 };
 

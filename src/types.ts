@@ -94,11 +94,34 @@ export interface LeaderboardEntry {
   rank: number;
   alias: string;
   participantCode?: string;
+  eventId?: string;
+  eventName?: string;
+  institutionName?: string;
   score: number;
   totalMarks: number;
   percentage: number;
   timeTakenSeconds: number;
   performance?: string;
+  submissionTime?: string;
+}
+
+export interface PublicLeaderboardResponse {
+  scope: 'ALL' | 'EVENT';
+  eventId: string;
+  eventName: string;
+  institutionName: string;
+  eventDate?: string;
+  workshopStatus?: string;
+  quizStatus?: string;
+  leaderboardFinalized: boolean;
+  totalParticipants: number;
+  totalSubmissions: number;
+  averagePercentage: number;
+  highestPercentage: number;
+  fastestTimeSeconds: number | null;
+  updatedAt: string;
+  top10: LeaderboardEntry[];
+  entries: LeaderboardEntry[];
 }
 
 export interface CourseItem {

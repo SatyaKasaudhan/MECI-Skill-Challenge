@@ -9,6 +9,7 @@ import { ResultPage } from './components/ResultPage';
 import { VerifyCertificatePage } from './components/VerifyCertificatePage';
 import { ProjectorMode } from './components/ProjectorMode';
 import { AdminDashboard } from './components/AdminDashboard';
+import { PublicLeaderboardPage } from './components/PublicLeaderboardPage';
 
 interface StudentSessionState {
   token: string;
@@ -71,6 +72,7 @@ export default function App() {
   const queryEventId = parsedUrl.searchParams.get('eventId') || parsedUrl.searchParams.get('event') || '';
   const pathEventMatch = pathname.match(/^\/event\/([^/]+)/);
   const presenterMatch = pathname.match(/^\/presenter(?:\/([^/]+))?/);
+  const leaderboardMatch = pathname.match(/^\/leaderboard(?:\/([^/]+))?/);
   const requestedEventId = pathEventMatch ? decodeURIComponent(pathEventMatch[1]) : queryEventId;
 
   const loadBootstrap = useCallback(async (evId = '') => {
@@ -119,7 +121,42 @@ export default function App() {
     return <ProjectorMode eventId={targetEvId} onExit={() => navigate('/')} />;
   }
 
-  // Route 3: Public Certificate Verification (/verify or /verify-certificate)
+  // Route 3: Live Public Leaderboard (/leaderboard or /leaderboard/:eventId)
+  if (leaderboardMatch) {
+    if (!settings) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] dark:bg-[#101014]">
+          <p className="text-sm text-slate-500">Loading live leaderboard...</p>
+        </div>
+      );
+    }
+    const initialScope = leaderboardMatch[1] ? decodeURIComponent(leaderboardMatch[1]) : 'ALL';
+    return (
+      <PublicLeaderboardPage
+        lang={lang}
+        setLang={setLang}
+        darkMode={darkMode}
+        setDarkMode={setDarkMode}
+        settings={settings}
+        activeEvents={activeEvents}
+        initialEventId={initialScope}
+        onSelectScope={(scopeEventId) => {
+          navigate(scopeEventId === 'ALL' ? '/leaderboard' : `/leaderboard/${encodeURIComponent(scopeEventId)}`);
+        }}
+        onStartParticipate={(evId) => {
+          if (evId) {
+            navigate(`/event/${encodeURIComponent(evId)}`);
+          } else {
+            navigate('/');
+          }
+          setStudentView('REGISTER');
+        }}
+        onNavigate={navigate}
+      />
+    );
+  }
+
+  // Route 4: Public Certificate Verification (/verify or /verify-certificate)
   if (pathname.startsWith('/verify')) {
     const token = parsedUrl.searchParams.get('token') || '';
     if (!settings) {
@@ -169,6 +206,9 @@ export default function App() {
         setLang={setLang}
         studentToken={studentSession.token}
         onBackToDashboard={() => setStudentView('DASHBOARD')}
+        onOpenFullLeaderboard={() =>
+          navigate(`/leaderboard/${encodeURIComponent(studentSession.eventId)}`)
+        }
       />
     );
   }

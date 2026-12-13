@@ -55,6 +55,26 @@ git remote add origin https://github.com/<your-username>/<your-repo>.git
 git push -u origin main
 ```
 
-## Deploy Live
-- **Google AI Studio**: Click **Deploy** (Cloud Run) in the top bar, or connect your GitHub repository via the **GitHub** button in the top bar.
-- **Docker / Cloud Run / Render / Railway**: Connect your GitHub repository directly—the included `Dockerfile` builds the Vite frontend and runs `node server.ts` on `$PORT`.
+## Deploy Live from GitHub
+
+> **Note:** This is a full-stack app (React + Express API + SQLite), so **GitHub Pages** (static-only) cannot run the backend. Use one of the GitHub-connected hosts below instead:
+
+### Option 1: Render.com (Recommended — Free Tier & Auto-Deploy from GitHub)
+1. Push this project to your GitHub repository (using AI Studio's **GitHub** button in the top bar).
+2. Go to [https://render.com](https://render.com) -> Sign in with **GitHub**.
+3. Click **New +** -> **Blueprint** (or **Web Service**) and select your repository.
+4. Render automatically detects `render.yaml` and `Dockerfile`.
+5. Set `ADMIN_PASSWORD` (your secret Admin Console password) when prompted, then click **Apply / Create Web Service**.
+6. Wait 2–3 minutes—your live HTTPS URL (e.g., `https://meci-skill-challenge.onrender.com`) will be ready!
+
+### Option 2: Railway.app (Auto-Deploy from GitHub)
+1. Go to [https://railway.app](https://railway.app) -> Sign in with **GitHub**.
+2. Click **New Project** -> **Deploy from GitHub repo** -> select your repository.
+3. Railway automatically builds using `Dockerfile`. Add `ADMIN_PASSWORD` under **Variables** and generate a public domain under **Settings -> Networking**.
+
+### Option 3: Google Cloud Run (via AI Studio or GitHub)
+- Click **Deploy** in AI Studio's top bar, or connect your GitHub repo in Google Cloud Run (**Continuously deploy from a repository** -> Dockerfile).
+
+### Data Persistence Tip
+On free-tier hosts where local disk resets on restart, connect **Google Sheets / Apps Script Sync** inside `/admin -> Google Sheets & Reports` (or mount a persistent disk and set `DB_PATH=/app/data/meci_skill_challenge.db`).
+
