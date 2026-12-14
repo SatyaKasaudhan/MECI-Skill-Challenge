@@ -2076,7 +2076,7 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
           {/* 11. ANALYTICS (All 6 Chart.js Charts) */}
           {tab === 'analytics' && overview && <AdminAnalyticsCharts charts={overview.charts} />}
 
-          {/* 12. GOOGLE SHEETS LIVE CONNECTION, REPORTS & APPS SCRIPT BUNDLE */}
+          {/* 12. GOOGLE SHEETS CONNECTION & CSV EXPORTS */}
           {tab === 'reports' && (
             <div className="space-y-6">
               <GoogleSheetsPanel
@@ -2088,74 +2088,37 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                 onAskConfirm={setConfirmDialog}
               />
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-6 space-y-4">
-                  <h2 className="text-base font-bold flex items-center gap-2">
-                    <Database className="w-5 h-5 text-[#DC2626]" /> Exports, Backups &amp; Data Retention
-                  </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button onClick={() => downloadAuthenticatedFile('/api/admin/export/students', adminToken, 'MECI_Students.csv')} className="p-3 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-semibold text-left">Export Students CSV</button>
-                    <button onClick={() => downloadAuthenticatedFile('/api/admin/export/results', adminToken, 'MECI_Quiz_Results.csv')} className="p-3 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-semibold text-left">Export Quiz Results CSV</button>
-                    <button onClick={() => downloadAuthenticatedFile('/api/admin/export/leads', adminToken, 'MECI_Admission_Leads.csv')} className="p-3 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-semibold text-left">Export Admission Leads CSV</button>
-                    <button onClick={() => downloadAuthenticatedFile('/api/admin/export/questions', adminToken, 'MECI_QuestionBank_100.csv')} className="p-3 rounded-lg border border-slate-300 dark:border-zinc-700 text-xs font-semibold text-left">Export 100-Question Bank CSV</button>
-                    <button onClick={() => downloadAuthenticatedFile('/api/admin/export/backup', adminToken, 'MECI_Full_Backup.json')} className="sm:col-span-2 p-3 rounded-lg bg-[#101014] dark:bg-white text-white dark:text-[#101014] text-xs font-bold">Download Full JSON Database Backup</button>
-                  </div>
-                  <div className="pt-3 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3">
-                    <span className="text-xs text-slate-500">Retention Policy: {settingsForm?.dataRetentionDays || 365} days</span>
-                    <button
-                      onClick={async () => {
-                        const res = await apiRequest<{ purgedLogs: number }>('/api/admin/retention/purge', {
-                          method: 'POST',
-                          token: adminToken,
-                          body: { olderThanDays: Number(settingsForm?.dataRetentionDays || 365) },
-                        });
-                        flash(`Retention purge completed (${res.purgedLogs} old log entries removed).`);
-                      }}
-                      className="px-3 py-1.5 border border-red-300 text-[#DC2626] rounded-lg text-xs font-semibold"
-                    >
-                      Run Retention Purge
-                    </button>
-                  </div>
-                </section>
-
-                <section className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-6 space-y-4">
-                  <h2 className="text-base font-bold flex items-center gap-2">
-                    <FileSpreadsheet className="w-5 h-5 text-emerald-600" /> Google Apps Script &amp; Google Sheets Bundle
-                  </h2>
-                  <p className="text-xs text-slate-600 dark:text-zinc-400 leading-relaxed">
-                    Download the complete <strong>MECI-Skill-Challenge/</strong> project bundle containing all <code>.gs</code> backend modules, automatic 12-sheet <code>setupDatabase()</code> script, <code>QuestionBank.csv</code> (100 bilingual questions), Odoo integration guide, and step-by-step Hindi Deployment Guide.
-                  </p>
+              <section className="max-w-4xl bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-6 space-y-4">
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <Database className="w-5 h-5 text-[#DC2626]" /> Download CSV &amp; Backups
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   <button
-                    onClick={() => downloadAuthenticatedFile('/api/admin/gas-bundle', adminToken, 'MECI-Skill-Challenge-GoogleAppsScript.zip')}
-                    className="w-full py-3.5 bg-[#DC2626] hover:bg-red-700 text-white text-xs font-bold rounded-xl inline-flex items-center justify-center gap-2"
+                    onClick={() => downloadAuthenticatedFile('/api/admin/export/students', adminToken, 'MECI_Students.csv')}
+                    className="p-3 rounded-lg border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] text-xs font-semibold text-left"
                   >
-                    <Download className="w-4 h-4" />
-                    <span>Download Complete Google Apps Script ZIP ({gasDocs?.fileList.length || 23} Files)</span>
+                    Students CSV
                   </button>
-                  <p className="text-[11px] text-slate-500">
-                    Tip: Deploy the Web App in Google Apps Script and paste its URL inside <strong>Admin -&gt; Settings -&gt; Google Apps Script Webhook URL</strong> to automatically mirror live registrations, scores, and leads into your private Google Sheet.
-                  </p>
-                </section>
-              </div>
-
-              {gasDocs && (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                  <div className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-5">
-                    <h3 className="text-sm font-bold mb-2">हिंदी डिप्लॉयमेंट गाइड (Hindi Deployment Guide)</h3>
-                    <pre className="whitespace-pre-wrap text-xs text-slate-700 dark:text-zinc-300 font-sans leading-relaxed max-h-96 overflow-y-auto">
-                      {gasDocs.deploymentGuideHi}
-                    </pre>
-                  </div>
-                  <div className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-5">
-                    <h3 className="text-sm font-bold mb-2">Odoo Integration, Concurrency &amp; Testing Checklist</h3>
-                    <pre className="whitespace-pre-wrap text-xs text-slate-700 dark:text-zinc-300 font-sans leading-relaxed max-h-96 overflow-y-auto">
-                      {gasDocs.readmeEn}
-                      {'\n\n'}
-                      {gasDocs.testingChecklist}
-                    </pre>
-                  </div>
+                  <button
+                    onClick={() => downloadAuthenticatedFile('/api/admin/export/results', adminToken, 'MECI_Quiz_Results.csv')}
+                    className="p-3 rounded-lg border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] text-xs font-semibold text-left"
+                  >
+                    Quiz Results CSV
+                  </button>
+                  <button
+                    onClick={() => downloadAuthenticatedFile('/api/admin/export/leads', adminToken, 'MECI_Admission_Leads.csv')}
+                    className="p-3 rounded-lg border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] text-xs font-semibold text-left"
+                  >
+                    Admission Leads CSV
+                  </button>
+                  <button
+                    onClick={() => downloadAuthenticatedFile('/api/admin/export/backup', adminToken, 'MECI_Full_Backup.json')}
+                    className="p-3 rounded-lg bg-[#101014] dark:bg-white text-white dark:text-[#101014] text-xs font-bold text-left"
+                  >
+                    Full JSON Backup
+                  </button>
                 </div>
-              )}
+              </section>
             </div>
           )}
 
