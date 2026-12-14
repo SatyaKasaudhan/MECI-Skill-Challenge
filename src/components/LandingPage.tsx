@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Award,
   Calendar,
-  Check,
   Clock,
   ExternalLink,
   Globe,
@@ -12,7 +11,6 @@ import {
   Menu,
   MessageCircle,
   Moon,
-  Phone,
   ShieldCheck,
   Sun,
   Trophy,
@@ -29,13 +27,9 @@ import {
 } from '../i18n';
 import { BrandLogo } from './BrandLogo';
 import { HeroImageSlider, ShowcaseSlider } from './ShowcaseSlider';
+import { LandingFaqSection } from './LandingFaqSection';
+import { CourseCatalogItem, InteractiveCoursesSection } from './InteractiveCoursesSection';
 import { apiRequest, safeHttpUrl } from '../utils/api';
-
-interface CourseCatalogItem {
-  name: string;
-  duration: string;
-  highlight: string;
-}
 
 interface LandingPageProps {
   lang: Lang;
@@ -143,7 +137,6 @@ export function LandingPage({
   const oneTimeFee = Number(settings.featuredCourseOneTimeFee || 6400);
   const monthlyFee = Number(settings.featuredCourseMonthlyFee || 800);
   const months = Number(settings.featuredCourseMonths || 12);
-  const monthlyTotal = monthlyFee * months;
 
   const hasDuration = Boolean(event?.duration && event.duration.trim().length > 0);
   const isRegOpen = Boolean(event && event.registration_status === 'OPEN');
@@ -719,136 +712,18 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* Section 4: MECI Career Courses & Featured ADCA Program (Live from Institute Settings) */}
-      <section id="courses" className="border-t border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#141419] py-14 sm:py-16">
-        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 space-y-10">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div className="max-w-2xl space-y-1.5">
-              <p className="text-xs font-semibold text-[#DC2626] tracking-wide">
-                {lang === 'hi' ? 'प्रैक्टिकल करियर कोर्सेस' : 'Career Programs at MECI'}
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#101014] dark:text-white [text-wrap:balance]">
-                {lang === 'hi'
-                  ? 'जॉब-रेडी कंप्यूटर डिप्लोमा एवं सर्टिफिकेशन कोर्सेस'
-                  : 'Job-Ready Computer Diplomas & Practical Skill Courses'}
-              </h2>
-            </div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              {cleanWa && (
-                <a
-                  href={`https://wa.me/${cleanWa}?text=${encodeURIComponent('Hello MECI, I would like admission & fee details for computer courses.')}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 min-h-[42px] whitespace-nowrap transition-colors"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>{lang === 'hi' ? 'WhatsApp जानकारी' : 'WhatsApp Enquiry'}</span>
-                </a>
-              )}
-              {phoneNumbers[0] && (
-                <a
-                  href={`tel:${phoneNumbers[0].href}`}
-                  className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] text-xs sm:text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 min-h-[42px] whitespace-nowrap transition-colors"
-                >
-                  <Phone className="w-4 h-4" />
-                  <span>Call {phoneNumbers[0].label}</span>
-                </a>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Featured Flagship Diploma Card */}
-            <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-zinc-800 bg-[#F8FAFC] dark:bg-[#18181E] p-6 sm:p-7 space-y-5">
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-[#DC2626]">
-                  {lang === 'hi' ? 'सबसे लोकप्रिय डिप्लोमा प्रोग्राम' : 'Flagship Career Diploma'}
-                </p>
-                <h3 className="text-xl sm:text-2xl font-extrabold text-[#101014] dark:text-white">
-                  {settings.featuredCourseName || 'ADCA – 12 Months'}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  {settings.instituteName} · {settings.location}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200 dark:border-zinc-800">
-                <div>
-                  <p className="text-xs text-slate-500 dark:text-zinc-400">
-                    {lang === 'hi' ? 'वन-टाइम फीस' : 'One-Time Fee'}
-                  </p>
-                  <p className="mt-1 text-2xl font-extrabold font-mono tabular-nums text-[#DC2626]">
-                    ₹{oneTimeFee.toLocaleString('en-IN')}
-                  </p>
-                  {monthlyTotal > oneTimeFee && (
-                    <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 tabular-nums">
-                      Save ₹{(monthlyTotal - oneTimeFee).toLocaleString('en-IN')}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <p className="text-xs text-slate-500 dark:text-zinc-400">
-                    {lang === 'hi' ? 'मासिक किस्त' : 'Monthly Plan'}
-                  </p>
-                  <p className="mt-1 text-2xl font-extrabold font-mono tabular-nums text-[#101014] dark:text-white">
-                    ₹{monthlyFee.toLocaleString('en-IN')}
-                    <span className="text-xs font-normal text-slate-500">/mo</span>
-                  </p>
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 tabular-nums">
-                    {months} months (₹{monthlyTotal.toLocaleString('en-IN')})
-                  </p>
-                </div>
-              </div>
-
-              {featuredBenefits.length > 0 && (
-                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-3 border-t border-slate-200 dark:border-zinc-800 text-xs text-slate-700 dark:text-zinc-300">
-                  {featuredBenefits.map((item) => (
-                    <li key={item} className="flex items-start gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <div className="pt-2 flex flex-wrap gap-2.5">
-                {phoneNumbers.map((p) => (
-                  <a
-                    key={p.href}
-                    href={`tel:${p.href}`}
-                    className="flex-1 min-w-[160px] py-2.5 px-3.5 bg-[#101014] dark:bg-white text-white dark:text-[#101014] hover:opacity-90 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 min-h-[42px] whitespace-nowrap transition-opacity"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                    <span>{p.label}</span>
-                  </a>
-                ))}
-              </div>
-            </div>
-
-            {/* All Courses Catalog Grid */}
-            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {coursesCatalog.map((course, idx) => (
-                <div
-                  key={`${course.name}-${idx}`}
-                  className="p-5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-[#F8FAFC] dark:bg-[#18181E] hover:border-[#DC2626]/40 transition-colors flex flex-col justify-between gap-2"
-                >
-                  <div>
-                    <div className="flex items-baseline justify-between gap-3">
-                      <h3 className="text-base font-bold text-[#101014] dark:text-white">{course.name}</h3>
-                      <span className="text-xs font-mono font-semibold tabular-nums text-[#DC2626] shrink-0">
-                        {course.duration}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-xs sm:text-sm text-slate-600 dark:text-zinc-400 leading-relaxed">
-                      {course.highlight}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* Section 4: Interactive MECI Career Courses with Animated Side Detail Showcase */}
+      <InteractiveCoursesSection
+        lang={lang}
+        settings={settings}
+        coursesCatalog={coursesCatalog}
+        featuredBenefits={featuredBenefits}
+        oneTimeFee={oneTimeFee}
+        monthlyFee={monthlyFee}
+        months={months}
+        phoneNumbers={phoneNumbers}
+        cleanWa={cleanWa}
+      />
 
       {/* Section 5: Certificate Preview + Institute Leadership */}
       <section id="certificate" className="border-t border-slate-200 dark:border-zinc-800 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-14 sm:py-16">
@@ -1022,6 +897,9 @@ export function LandingPage({
         </motion.div>
       </section>
 
+      {/* Section 6: Bilingual FAQ (Registration, Quiz Rules & Certificates) */}
+      <LandingFaqSection lang={lang} settings={settings} onNavigate={onNavigate} />
+
       {/* Quiet Public Footer (Clean Info & Public Navigation) */}
       <footer className="border-t border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#141419] py-10">
         <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 space-y-5">
@@ -1061,6 +939,9 @@ export function LandingPage({
               </a>
               <a href="#courses" className="hover:text-[#DC2626]">
                 Courses
+              </a>
+              <a href="#faq" className="hover:text-[#DC2626]">
+                FAQ
               </a>
               <button
                 onClick={() => onNavigate(event ? `/leaderboard/${encodeURIComponent(event.event_id)}` : '/leaderboard')}
