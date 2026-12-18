@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 
 const SOUND_PREF_KEY = 'meci_sound_enabled';
 const SOUND_EVENT = 'meci-sound-pref-changed';
+const HAPTIC_PREF_KEY = 'meci_haptic_enabled';
+const HAPTIC_EVENT = 'meci-haptic-pref-changed';
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -66,8 +68,48 @@ export function useSoundEnabled(): [boolean, (next: boolean) => void] {
   return [enabled, update];
 }
 
-export function triggerHaptic(pattern: number | number[]): void {
+export function isHapticEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return localStorage.getItem(HAPTIC_PREF_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setHapticEnabled(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(HAPTIC_PREF_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage restrictions
+  }
+  window.dispatchEvent(new CustomEvent(HAPTIC_EVENT, { detail: enabled }));
+}
+
+export function useHapticEnabled(): [boolean, (next: boolean) => void] {
+  const [enabled, setEnabledState] = useState<boolean>(() => isHapticEnabled());
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<boolean>).detail;
+      setEnabledState(typeof detail === 'boolean' ? detail : isHapticEnabled());
+    };
+    window.addEventListener(HAPTIC_EVENT, handler);
+    return () => window.removeEventListener(HAPTIC_EVENT, handler);
+  }, []);
+
+  const update = (next: boolean) => {
+    setHapticEnabled(next);
+    setEnabledState(next);
+  };
+
+  return [enabled, update];
+}
+
+export function triggerHaptic(pattern: number | number[], force = false): void {
   if (typeof navigator === 'undefined') return;
+  if (!force && !isHapticEnabled()) return;
   try {
     if (typeof navigator.vibrate === 'function') {
       navigator.vibrate(pattern);

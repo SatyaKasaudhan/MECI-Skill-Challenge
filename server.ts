@@ -27,6 +27,7 @@ import {
   DEMO_EVENT_IDS,
 } from './server/db.ts';
 import { getGasProjectFiles, buildQuestionBankCsv } from './server/gasTemplates.ts';
+import { parseQuestionsCsv } from './server/csvQuestionParser.ts';
 
 initializeDatabase();
 
@@ -169,7 +170,7 @@ async function callGasWebhook<T = Record<string, unknown>>(
   return parsed as T;
 }
 
-async function syncUpsertToGas(sheetName: string, keyColumn: string, keyValue: string, row: unknown[]) {
+async function syncUpsertToGas(sheetName: string, keyColumn: string, keyValue: string, row: unknown[]): Promise<void> {
   const { webhookUrl } = getGasWebhookConfig();
   if (!webhookUrl || !isAllowedGasWebhookUrl(webhookUrl)) return;
   try {
@@ -181,14 +182,14 @@ async function syncUpsertToGas(sheetName: string, keyColumn: string, keyValue: s
         keyValue,
         row: row.map(sanitizeSpreadsheetCell),
       },
-      { timeoutMs: 5000 }
+      { timeoutMs: 15000 }
     );
   } catch {
     // Non-blocking background sync; SQLite remains authoritative
   }
 }
 
-async function syncDeleteFromGas(sheetName: string, keyColumn: string, keyValue: string) {
+async function syncDeleteFromGas(sheetName: string, keyColumn: string, keyValue: string): Promise<void> {
   const { webhookUrl } = getGasWebhookConfig();
   if (!webhookUrl || !isAllowedGasWebhookUrl(webhookUrl)) return;
   try {
@@ -199,14 +200,14 @@ async function syncDeleteFromGas(sheetName: string, keyColumn: string, keyValue:
         keyColumn,
         keyValue,
       },
-      { timeoutMs: 5000 }
+      { timeoutMs: 15000 }
     );
   } catch {
     // Non-blocking background sync; SQLite remains authoritative
   }
 }
 
-async function mirrorRowToGoogleSheets(sheetName: string, row: unknown[]) {
+async function mirrorRowToGoogleSheets(sheetName: string, row: unknown[]): Promise<void> {
   const keyColMap: Record<string, string> = {
     Events: 'EventID',
     Students: 'StudentID',
@@ -221,40 +222,47 @@ async function mirrorRowToGoogleSheets(sheetName: string, row: unknown[]) {
   return syncUpsertToGas(sheetName, keyCol, keyVal, row);
 }
 
-function syncStudentRecordToGas(studentId: string) {
+async function waitUpTo(promise: Promise<unknown>, ms = 3500): Promise<void> {
+  await Promise.race([
+    promise.catch(() => undefined),
+    new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  ]);
+}
+
+function syncStudentRecordToGas(studentId: string): Promise<void> {
   const s = db.prepare('SELECT * FROM students WHERE student_id = ?').get(studentId) as Record<string, unknown> | undefined;
-  if (!s) return;
-  void syncUpsertToGas('Students', 'StudentID', String(s.student_id), [
+  if (!s) return Promise.resolve();
+  return syncUpsertToGas('Students', 'StudentID', String(s.student_id), [
     s.student_id, s.event_id, s.full_name, s.mobile_number, s.email, s.institution,
     s.course, s.semester, s.city, s.interested_course, s.knowledge_level,
     s.registration_time, s.privacy_consent ? 'YES' : 'NO', s.marketing_consent ? 'YES' : 'NO',
   ]);
 }
 
-function syncQuizResultRecordToGas(submissionId: string) {
+function syncQuizResultRecordToGas(submissionId: string): Promise<void> {
   const q = db.prepare('SELECT * FROM quiz_submissions WHERE submission_id = ?').get(submissionId) as Record<string, unknown> | undefined;
-  if (!q) return;
-  void syncUpsertToGas('QuizSubmissions', 'SubmissionID', String(q.submission_id), [
+  if (!q) return Promise.resolve();
+  return syncUpsertToGas('QuizSubmissions', 'SubmissionID', String(q.submission_id), [
     q.submission_id, q.student_id, q.event_id, q.total_questions, q.attempted, q.correct,
     q.incorrect, q.unattempted, q.obtained_marks, q.total_marks, q.percentage, q.start_time,
     q.submission_time, q.time_taken_seconds, q.rank_num ?? '', q.performance,
   ]);
 }
 
-function syncCertificateRecordToGas(certificateId: string) {
+function syncCertificateRecordToGas(certificateId: string): Promise<void> {
   const c = db.prepare('SELECT * FROM certificates WHERE certificate_id = ?').get(certificateId) as Record<string, unknown> | undefined;
-  if (!c) return;
-  void syncUpsertToGas('Certificates', 'CertificateID', String(c.certificate_id), [
+  if (!c) return Promise.resolve();
+  return syncUpsertToGas('Certificates', 'CertificateID', String(c.certificate_id), [
     c.certificate_id, c.student_id, c.event_id, c.student_name, c.certificate_type,
     c.issue_date, c.verification_token, c.pdf_file_id, c.download_request_count,
     c.last_download_request, c.certificate_status,
   ]);
 }
 
-function syncLeadRecordToGas(leadId: string) {
+function syncLeadRecordToGas(leadId: string): Promise<void> {
   const l = db.prepare('SELECT * FROM admission_leads WHERE lead_id = ?').get(leadId) as Record<string, unknown> | undefined;
-  if (!l) return;
-  void syncUpsertToGas('AdmissionLeads', 'LeadID', String(l.lead_id), [
+  if (!l) return Promise.resolve();
+  return syncUpsertToGas('AdmissionLeads', 'LeadID', String(l.lead_id), [
     l.lead_id, l.student_id, l.event_id, l.student_name, l.mobile, l.interested_course,
     l.demo_class_date, l.consent_status, l.lead_status, l.follow_up_date, l.remarks,
   ]);
@@ -714,9 +722,9 @@ async function pullAllTabsFromGas(): Promise<{
 }
 
 let lastAutoGasPullMs = 0;
-let autoGasPullInFlight = false;
+let autoGasPullPromise: Promise<unknown> | null = null;
 
-function triggerBackgroundGasAutoPull() {
+async function awaitFreshGasPullIfNeeded(maxWaitMs = 3500): Promise<void> {
   const { webhookUrl } = getGasWebhookConfig();
   if (!webhookUrl || !isAllowedGasWebhookUrl(webhookUrl)) return;
   const autoFlag = (
@@ -726,17 +734,23 @@ function triggerBackgroundGasAutoPull() {
   )?.setting_value;
   if (autoFlag === '0') return;
 
-  const now = Date.now();
-  if (autoGasPullInFlight || now - lastAutoGasPullMs < 25_000) return;
-  autoGasPullInFlight = true;
-  lastAutoGasPullMs = now;
-  void pullAllTabsFromGas()
-    .catch(() => {
-      // Non-blocking background refresh
-    })
-    .finally(() => {
-      autoGasPullInFlight = false;
-    });
+  if (!autoGasPullPromise) {
+    const now = Date.now();
+    if (now - lastAutoGasPullMs < 4_500) return;
+    lastAutoGasPullMs = now;
+    autoGasPullPromise = pullAllTabsFromGas()
+      .catch(() => undefined)
+      .finally(() => {
+        autoGasPullPromise = null;
+      });
+  }
+  if (maxWaitMs > 0 && autoGasPullPromise) {
+    await waitUpTo(autoGasPullPromise, maxWaitMs);
+  }
+}
+
+function triggerBackgroundGasAutoPull() {
+  void awaitFreshGasPullIfNeeded(0);
 }
 
 function getBearerToken(req: Request): string {
@@ -791,7 +805,9 @@ function requireStudent(req: Request, res: Response, next: NextFunction) {
 }
 
 function validateIndianMobile(raw: string): string | null {
-  const digits = String(raw || '').replace(/\D/g, '');
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
   if (!/^[6-9]\d{9}$/.test(digits)) return null;
   return digits;
 }
@@ -826,8 +842,8 @@ app.get('/api/health', (_req, res) => {
   }
 });
 
-app.get('/api/public/bootstrap', (req, res) => {
-  triggerBackgroundGasAutoPull();
+app.get('/api/public/bootstrap', async (req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const settings = getPublicSettings();
   const requestedEventId = typeof req.query.eventId === 'string' ? req.query.eventId.trim() : '';
   const defaultEventId = settings.defaultEventId || '';
@@ -839,6 +855,11 @@ app.get('/api/public/bootstrap', (req, res) => {
     event = db.prepare('SELECT * FROM events WHERE event_id = ? AND is_archived = 0').get(defaultEventId) as
       | Record<string, unknown>
       | undefined;
+  }
+  if (!event) {
+    event = db
+      .prepare("SELECT * FROM events WHERE workshop_status = 'LIVE' AND is_archived = 0 ORDER BY created_at DESC LIMIT 1")
+      .get() as Record<string, unknown> | undefined;
   }
   if (!event) {
     event = db.prepare('SELECT * FROM events WHERE is_archived = 0 ORDER BY created_at DESC LIMIT 1').get() as
@@ -864,7 +885,8 @@ app.get('/api/public/bootstrap', (req, res) => {
   });
 });
 
-app.post('/api/public/register', rateLimit('register', 25, 60_000), (req, res) => {
+app.post('/api/public/register', rateLimit('register', 25, 60_000), async (req, res) => {
+  await awaitFreshGasPullIfNeeded(2500);
   const b = req.body || {};
   const eventId = String(b.eventId || '').trim();
   const fullName = String(b.fullName || '').trim().replace(/\s+/g, ' ');
@@ -936,11 +958,12 @@ app.post('/api/public/register', rateLimit('register', 25, 60_000), (req, res) =
   const token = createSessionToken('STUDENT', studentId, eventId, 24);
   logActivity(eventId, 'STUDENT_REGISTERED', studentId, fullName);
 
-  void mirrorRowToGoogleSheets('Students', [
+  const mirrorPromise = mirrorRowToGoogleSheets('Students', [
     studentId, eventId, fullName, mobile, email, institution,
     course, semester, city, interestedCourse, knowledgeLevel,
     regTime, 'YES', marketingConsent ? 'YES' : 'NO',
   ]);
+  await waitUpTo(mirrorPromise, 3500);
 
   res.status(201).json({
     studentId,
@@ -953,7 +976,8 @@ app.post('/api/public/register', rateLimit('register', 25, 60_000), (req, res) =
 });
 
 // Secure recovery mechanism (requires Participant ID + Mobile + Recovery Code OR Participant ID + Mobile + Exact First Name)
-app.post('/api/public/recover', rateLimit('recover', 12, 60_000), (req, res) => {
+app.post('/api/public/recover', rateLimit('recover', 12, 60_000), async (req, res) => {
+  await awaitFreshGasPullIfNeeded(2500);
   const b = req.body || {};
   const studentId = String(b.studentId || '').trim().toUpperCase();
   const mobile = validateIndianMobile(b.mobileNumber);
@@ -992,8 +1016,8 @@ app.post('/api/public/recover', rateLimit('recover', 12, 60_000), (req, res) => 
   });
 });
 
-app.get('/api/public/leaderboard', (_req, res) => {
-  triggerBackgroundGasAutoPull();
+app.get('/api/public/leaderboard', async (_req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const rows = db
     .prepare(
       `SELECT q.student_id, q.event_id, s.full_name, e.institution_name, e.event_name,
@@ -1062,8 +1086,8 @@ app.get('/api/public/leaderboard', (_req, res) => {
   });
 });
 
-app.get('/api/public/leaderboard/:eventId', (req, res) => {
-  triggerBackgroundGasAutoPull();
+app.get('/api/public/leaderboard/:eventId', async (req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const eventId = req.params.eventId;
   const event = db.prepare('SELECT * FROM events WHERE event_id = ?').get(eventId) as Record<string, unknown> | undefined;
   if (!event) return res.status(404).json({ error: 'Event not found' });
@@ -1130,9 +1154,10 @@ app.get('/api/public/leaderboard/:eventId', (req, res) => {
   });
 });
 
-app.get('/api/public/verify', rateLimit('verify', 40, 60_000), (req, res) => {
+app.get('/api/public/verify', rateLimit('verify', 40, 60_000), async (req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-  if (!token || token.length < 16) {
+  if (!token || token.length < 6) {
     return res.json({ status: 'INVALID', message: 'Invalid verification token format.' });
   }
   const cert = db
@@ -1141,9 +1166,9 @@ app.get('/api/public/verify', rateLimit('verify', 40, 60_000), (req, res) => {
               c.certificate_status, c.event_id, e.event_name, e.institution_name, e.event_date, e.duration
        FROM certificates c
        JOIN events e ON e.event_id = c.event_id
-       WHERE c.verification_token = ?`
+       WHERE c.verification_token = ? OR UPPER(c.certificate_id) = UPPER(?)`
     )
-    .get(token) as Record<string, unknown> | undefined;
+    .get(token, token) as Record<string, unknown> | undefined;
 
   if (!cert) {
     return res.json({ status: 'NOT_FOUND', message: 'No certificate record matches this verification token.' });
@@ -1166,7 +1191,8 @@ app.get('/api/public/verify', rateLimit('verify', 40, 60_000), (req, res) => {
 });
 
 // Public Projector Mode Endpoint — strictly NO admin controls, NO private PII
-app.get('/api/public/presenter/:eventId', (req, res) => {
+app.get('/api/public/presenter/:eventId', async (req, res) => {
+  await awaitFreshGasPullIfNeeded(3000);
   const eventId = req.params.eventId;
   const event = db.prepare('SELECT * FROM events WHERE event_id = ?').get(eventId) as Record<string, unknown> | undefined;
   if (!event) return res.status(404).json({ error: 'Event not found' });
@@ -1286,7 +1312,7 @@ app.get('/api/public/presenter/:eventId', (req, res) => {
   });
 });
 
-app.post('/api/public/lead', rateLimit('lead', 15, 60_000), (req, res) => {
+app.post('/api/public/lead', rateLimit('lead', 15, 60_000), async (req, res) => {
   const b = req.body || {};
   const studentName = String(b.studentName || '').trim().slice(0, 100);
   const mobile = validateIndianMobile(b.mobile);
@@ -1310,10 +1336,13 @@ app.post('/api/public/lead', rateLimit('lead', 15, 60_000), (req, res) => {
   `).run(leadId, studentId, eventId, studentName, mobile, interestedCourse, demoClassDate, remarks, now);
 
   logActivity(eventId, 'ADMISSION_LEAD_SUBMITTED', studentId || mobile, `${interestedCourse} (${demoClassDate || 'Enquiry'})`);
-  void mirrorRowToGoogleSheets('AdmissionLeads', [
-    leadId, studentId, eventId, studentName, mobile, interestedCourse,
-    demoClassDate, 'EXPLICIT_ENQUIRY', 'NEW', '', remarks,
-  ]);
+  await waitUpTo(
+    mirrorRowToGoogleSheets('AdmissionLeads', [
+      leadId, studentId, eventId, studentName, mobile, interestedCourse,
+      demoClassDate, 'EXPLICIT_ENQUIRY', 'NEW', '', remarks,
+    ]),
+    3500
+  );
 
   res.status(201).json({ leadId, message: 'Thank you! Your demo class / admission enquiry has been recorded.' });
 });
@@ -1322,7 +1351,8 @@ app.post('/api/public/lead', rateLimit('lead', 15, 60_000), (req, res) => {
 // PARTICIPANT AUTHENTICATED ENDPOINTS
 // ============================================================
 
-app.get('/api/student/dashboard', requireStudent, (req, res) => {
+app.get('/api/student/dashboard', requireStudent, async (req, res) => {
+  await awaitFreshGasPullIfNeeded(2500);
   const session = (req as Request & { studentSession: SessionRow }).studentSession;
   const student = db.prepare('SELECT * FROM students WHERE student_id = ?').get(session.actor_id) as Record<string, unknown> | undefined;
   const event = db.prepare('SELECT * FROM events WHERE event_id = ?').get(session.event_id) as Record<string, unknown> | undefined;
@@ -1616,7 +1646,7 @@ app.post('/api/student/quiz/save', requireStudent, (req, res) => {
   res.json({ ok: true, serverNowMs: Date.now() });
 });
 
-app.post('/api/student/quiz/submit', requireStudent, (req, res) => {
+app.post('/api/student/quiz/submit', requireStudent, async (req, res) => {
   const session = (req as Request & { studentSession: SessionRow }).studentSession;
   const { answers: submittedAnswers, idempotencyKey } = req.body || {};
 
@@ -1769,10 +1799,11 @@ app.post('/api/student/quiz/submit', requireStudent, (req, res) => {
   }
 
   logActivity(session.event_id, 'QUIZ_SUBMITTED', session.actor_id, `${obtainedMarks}/${totalMarks} (${percentage}%)`);
-  syncQuizResultRecordToGas(subId);
+  const syncTasks: Promise<unknown>[] = [syncQuizResultRecordToGas(subId)];
   for (const cert of issuedCerts) {
-    if (cert?.certificate_id) syncCertificateRecordToGas(String(cert.certificate_id));
+    if (cert?.certificate_id) syncTasks.push(syncCertificateRecordToGas(String(cert.certificate_id)));
   }
+  await waitUpTo(Promise.all(syncTasks), 3500);
 
   const finalSub = db.prepare('SELECT * FROM quiz_submissions WHERE submission_id = ?').get(subId);
   res.status(201).json({ submission: finalSub, certificates: issuedCerts });
@@ -2073,7 +2104,8 @@ app.post('/api/admin/auth/logout', requireAdmin, (req, res) => {
 // ADMIN PROTECTED ENDPOINTS
 // ============================================================
 
-app.get('/api/admin/overview', requireAdmin, (_req, res) => {
+app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const totalEvents = (db.prepare('SELECT COUNT(*) as c FROM events').get() as { c: number }).c;
   const totalStudents = (db.prepare('SELECT COUNT(*) as c FROM students').get() as { c: number }).c;
   const activeParticipants = (
@@ -2175,7 +2207,8 @@ app.get('/api/admin/overview', requireAdmin, (_req, res) => {
 });
 
 // Events CRUD + Duplicate + Live Controls
-app.get('/api/admin/events', requireAdmin, (_req, res) => {
+app.get('/api/admin/events', requireAdmin, async (_req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const rows = db
     .prepare(
       `SELECT e.*,
@@ -2188,7 +2221,7 @@ app.get('/api/admin/events', requireAdmin, (_req, res) => {
   res.json({ events: rows });
 });
 
-app.post('/api/admin/events', requireAdmin, (req, res) => {
+app.post('/api/admin/events', requireAdmin, async (req, res) => {
   const b = req.body || {};
   const eventId = String(b.eventId || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
   const eventName = String(b.eventName || '').trim();
@@ -2227,15 +2260,24 @@ app.post('/api/admin/events', requireAdmin, (req, res) => {
     now
   );
 
+  // Set newly created event as active landing default
+  db.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('defaultEventId', ?)").run(eventId);
+
   // Auto-link 15 default active questions
   const defaultQs = db.prepare("SELECT question_id FROM questions WHERE status = 'ACTIVE' LIMIT ?").all(Number(b.totalQuestions || 15)) as Array<{ question_id: string }>;
   const insEQ = db.prepare('INSERT OR IGNORE INTO event_questions (event_id, question_id, display_order, time_limit, release_status) VALUES (?, ?, ?, 45, \'LOCKED\')');
   defaultQs.forEach((q, idx) => insEQ.run(eventId, q.question_id, idx + 1));
 
   logActivity(eventId, 'EVENT_CREATED', 'ADMIN', `${eventName} @ ${institutionName}`);
-  void mirrorRowToGoogleSheets('Events', [
-    eventId, eventName, institutionName, eventDate, duration, instructor, 'OPEN', 'UPCOMING', 'LOCKED', 'AUTO', now,
-  ]);
+  await waitUpTo(
+    Promise.all([
+      mirrorRowToGoogleSheets('Events', [
+        eventId, eventName, institutionName, eventDate, duration, instructor, 'OPEN', 'UPCOMING', 'LOCKED', 'AUTO', now,
+      ]),
+      syncUpsertToGas('Settings', 'SettingKey', 'defaultEventId', ['defaultEventId', eventId]),
+    ]),
+    3500
+  );
 
   res.status(201).json({ event: db.prepare('SELECT * FROM events WHERE event_id = ?').get(eventId) });
 });
@@ -2290,7 +2332,7 @@ app.post('/api/admin/events/:eventId/duplicate', requireAdmin, (req, res) => {
   res.status(201).json({ event: db.prepare('SELECT * FROM events WHERE event_id = ?').get(newEventId) });
 });
 
-app.patch('/api/admin/events/:eventId', requireAdmin, (req, res) => {
+app.patch('/api/admin/events/:eventId', requireAdmin, async (req, res) => {
   const eventId = req.params.eventId;
   const existing = db.prepare('SELECT * FROM events WHERE event_id = ?').get(eventId) as Record<string, unknown> | undefined;
   if (!existing) return res.status(404).json({ error: 'Event not found.' });
@@ -2351,27 +2393,36 @@ app.patch('/api/admin/events/:eventId', requireAdmin, (req, res) => {
       .all(eventId) as Array<{ student_id: string; full_name: string }>;
     for (const winner of top3) {
       const cert = issueCertificateRecord(winner.student_id, eventId, winner.full_name, 'Certificate of Achievement');
-      if (cert?.certificate_id) syncCertificateRecordToGas(String(cert.certificate_id));
+      if (cert?.certificate_id) void syncCertificateRecordToGas(String(cert.certificate_id));
     }
   }
 
-  // If defaultEventId requested
-  if (req.body?.makeDefault) {
+  // Auto-set defaultEventId if explicitly requested OR when event goes LIVE
+  const becameDefault = Boolean(req.body?.makeDefault) || req.body?.workshopStatus === 'LIVE';
+  if (becameDefault) {
     db.prepare("INSERT OR REPLACE INTO settings (setting_key, setting_value) VALUES ('defaultEventId', ?)").run(eventId);
   }
 
-  if (sets.length === 0 && !req.body?.makeDefault) {
+  if (sets.length === 0 && !becameDefault) {
     return res.json({ event: existing });
   }
 
   const updatedEv = db.prepare('SELECT * FROM events WHERE event_id = ?').get(eventId) as Record<string, unknown>;
+  const syncTasks: Promise<unknown>[] = [];
   if (updatedEv) {
-    void syncUpsertToGas('Events', 'EventID', eventId, [
-      updatedEv.event_id, updatedEv.event_name, updatedEv.institution_name, updatedEv.event_date,
-      updatedEv.duration, updatedEv.instructor, updatedEv.registration_status, updatedEv.workshop_status,
-      updatedEv.quiz_status, updatedEv.certificate_status, updatedEv.created_at,
-    ]);
+    syncTasks.push(
+      syncUpsertToGas('Events', 'EventID', eventId, [
+        updatedEv.event_id, updatedEv.event_name, updatedEv.institution_name, updatedEv.event_date,
+        updatedEv.duration, updatedEv.instructor, updatedEv.registration_status, updatedEv.workshop_status,
+        updatedEv.quiz_status, updatedEv.certificate_status, updatedEv.created_at,
+      ])
+    );
   }
+  if (becameDefault) {
+    syncTasks.push(syncUpsertToGas('Settings', 'SettingKey', 'defaultEventId', ['defaultEventId', eventId]));
+  }
+  await waitUpTo(Promise.all(syncTasks), 3500);
+
   logActivity(eventId, 'EVENT_UPDATED', 'ADMIN', Object.keys(req.body || {}).join(', '));
   res.json({ event: updatedEv });
 });
@@ -2398,7 +2449,8 @@ app.delete('/api/admin/events/:eventId', requireAdmin, (req, res) => {
 });
 
 // Live Polls Management
-app.get('/api/admin/polls/:eventId', requireAdmin, (req, res) => {
+app.get('/api/admin/polls/:eventId', requireAdmin, async (req, res) => {
+  await awaitFreshGasPullIfNeeded(3000);
   const polls = db.prepare('SELECT * FROM live_polls WHERE event_id = ? ORDER BY start_time DESC').all(req.params.eventId) as Array<Record<string, unknown>>;
   const enriched = polls.map((p) => {
     const opts: string[] = JSON.parse(String(p.options_json || '[]'));
@@ -2448,7 +2500,8 @@ app.delete('/api/admin/polls/:pollId', requireAdmin, (req, res) => {
 });
 
 // Students Management
-app.get('/api/admin/students', requireAdmin, (req, res) => {
+app.get('/api/admin/students', requireAdmin, async (req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const eventId = typeof req.query.eventId === 'string' ? req.query.eventId.trim() : '';
   const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
 
@@ -2716,34 +2769,16 @@ app.delete('/api/admin/questions/:questionId', requireAdmin, (req, res) => {
 
 app.post('/api/admin/questions/bulk-csv', requireAdmin, (req, res) => {
   const csvText = String(req.body?.csvText || '').trim();
+  const targetEventId = typeof req.body?.eventId === 'string' ? req.body.eventId.trim() : '';
+  const assignToEvent = Boolean(req.body?.assignToEvent && targetEventId);
   if (!csvText) return res.status(400).json({ error: 'CSV content is empty.' });
 
-  // RFC-4180 compliant minimal CSV parser
-  const parseCsvLine = (line: string): string[] => {
-    const out: string[] = [];
-    let cur = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (inQuotes) {
-        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-        else if (ch === '"') inQuotes = false;
-        else cur += ch;
-      } else if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ',') {
-        out.push(cur.trim());
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    out.push(cur.trim());
-    return out;
-  };
-
-  const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) return res.status(400).json({ error: 'CSV must include header row and at least one question row.' });
+  const { rows, skipped } = parseQuestionsCsv(csvText);
+  if (rows.length === 0) {
+    return res.status(400).json({
+      error: 'No valid question rows found. Ensure columns include Question, Options A–D, and CorrectOption (A/B/C/D).',
+    });
+  }
 
   const ins = db.prepare(`
     INSERT INTO questions (
@@ -2763,28 +2798,66 @@ app.post('/api/admin/questions/bulk-csv', requireAdmin, (req, res) => {
       marks = excluded.marks, status = excluded.status
   `);
 
-  let imported = 0;
+  const importedIds: string[] = [];
+  let assignedCount = 0;
+
   const tx = db.transaction(() => {
-    for (let i = 1; i < lines.length; i++) {
-      const cols = parseCsvLine(lines[i]);
-      if (cols.length < 13) continue;
-      const correct = cols[12].toUpperCase();
-      if (!['A', 'B', 'C', 'D'].includes(correct)) continue;
-      const qid = cols[0] || `QIMP-${Date.now()}-${i}`;
+    for (const q of rows) {
       ins.run(
-        qid, cols[1] || 'General', cols[2], cols[3] || cols[2],
-        cols[4], cols[5] || cols[4], cols[6], cols[7] || cols[6],
-        cols[8], cols[9] || cols[8], cols[10], cols[11] || cols[10],
-        correct, cols[13] || '', cols[14] || cols[13] || '',
-        cols[15] || 'Easy', Number(cols[16] || 1)
+        q.questionId,
+        q.category,
+        q.questionEn,
+        q.questionHi,
+        q.optionAEn,
+        q.optionAHi,
+        q.optionBEn,
+        q.optionBHi,
+        q.optionCEn,
+        q.optionCHi,
+        q.optionDEn,
+        q.optionDHi,
+        q.correctOption,
+        q.explanationEn,
+        q.explanationHi,
+        q.difficulty,
+        q.marks
       );
-      imported++;
+      importedIds.push(q.questionId);
+    }
+
+    if (assignToEvent) {
+      const evExists = db.prepare('SELECT 1 FROM events WHERE event_id = ?').get(targetEventId);
+      if (evExists) {
+        const existingRows = db
+          .prepare('SELECT question_id FROM event_questions WHERE event_id = ? ORDER BY display_order ASC')
+          .all(targetEventId) as Array<{ question_id: string }>;
+        const mergedIds = Array.from(new Set([...existingRows.map((r) => r.question_id), ...importedIds]));
+        db.prepare('DELETE FROM event_questions WHERE event_id = ?').run(targetEventId);
+        const linkIns = db.prepare(
+          "INSERT INTO event_questions (event_id, question_id, display_order, time_limit, release_status) VALUES (?, ?, ?, 45, 'LOCKED')"
+        );
+        mergedIds.forEach((qid, idx) => linkIns.run(targetEventId, qid, idx + 1));
+        db.prepare('UPDATE events SET total_questions = ? WHERE event_id = ?').run(
+          Math.max(1, mergedIds.length),
+          targetEventId
+        );
+        assignedCount = importedIds.length;
+      }
     }
   });
   tx();
 
-  logActivity('', 'QUESTIONS_BULK_IMPORTED', 'ADMIN', `${imported} questions imported`);
-  res.json({ ok: true, imported });
+  for (const q of rows) {
+    void syncUpsertToGas('QuestionBank', 'QuestionID', q.questionId, [
+      q.questionId, q.category, q.questionEn, q.questionHi,
+      q.optionAEn, q.optionAHi, q.optionBEn, q.optionBHi,
+      q.optionCEn, q.optionCHi, q.optionDEn, q.optionDHi,
+      q.correctOption, q.explanationEn, q.explanationHi, q.difficulty, q.marks, 'ACTIVE',
+    ]);
+  }
+
+  logActivity(targetEventId, 'QUESTIONS_BULK_IMPORTED', 'ADMIN', `${importedIds.length} imported (${skipped} skipped)`);
+  res.json({ ok: true, imported: importedIds.length, skipped, assignedCount, questionIds: importedIds });
 });
 
 app.put('/api/admin/events/:eventId/questions', requireAdmin, (req, res) => {
@@ -2810,7 +2883,8 @@ app.put('/api/admin/events/:eventId/questions', requireAdmin, (req, res) => {
 });
 
 // Results, Certificates & Leads Management
-app.get('/api/admin/results', requireAdmin, (req, res) => {
+app.get('/api/admin/results', requireAdmin, async (req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const eventId = typeof req.query.eventId === 'string' ? req.query.eventId.trim() : '';
   const sql = eventId
     ? `SELECT q.*, s.full_name, s.mobile_number, s.institution, s.course
@@ -2838,7 +2912,8 @@ app.delete('/api/admin/results/:submissionId', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/admin/certificates', requireAdmin, (req, res) => {
+app.get('/api/admin/certificates', requireAdmin, async (req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const eventId = typeof req.query.eventId === 'string' ? req.query.eventId.trim() : '';
   const sql = eventId
     ? `SELECT c.*, e.event_name, e.institution_name FROM certificates c JOIN events e ON e.event_id = c.event_id WHERE c.event_id = ? ORDER BY c.issue_date DESC`
@@ -2857,8 +2932,82 @@ app.post('/api/admin/certificates/issue', requireAdmin, (req, res) => {
     student.full_name,
     certificateType || 'Certificate of Participation'
   );
-  if (cert?.certificate_id) syncCertificateRecordToGas(String(cert.certificate_id));
+  if (cert?.certificate_id) void syncCertificateRecordToGas(String(cert.certificate_id));
   res.status(201).json({ certificate: cert });
+});
+
+app.post('/api/admin/certificates/bulk-issue', requireAdmin, async (req, res) => {
+  const eventId = String(req.body?.eventId || '').trim();
+  const mode = req.body?.mode === 'ALL_REGISTERED' ? 'ALL_REGISTERED' : 'SUBMITTED';
+  if (!eventId) return res.status(400).json({ error: 'Event ID is required.' });
+
+  const ev = db.prepare('SELECT * FROM events WHERE event_id = ?').get(eventId) as { excellence_threshold?: number } | undefined;
+  if (!ev) return res.status(404).json({ error: 'Workshop event not found.' });
+  const excellenceThreshold = Number(ev.excellence_threshold ?? 80);
+
+  const targets =
+    mode === 'ALL_REGISTERED'
+      ? (db.prepare(`
+          SELECT s.student_id, s.full_name, q.percentage, q.rank_num
+          FROM students s
+          LEFT JOIN quiz_submissions q ON q.student_id = s.student_id AND q.event_id = s.event_id
+          WHERE s.event_id = ?
+        `).all(eventId) as Array<{ student_id: string; full_name: string; percentage: number | null; rank_num: number | null }>)
+      : (db.prepare(`
+          SELECT s.student_id, s.full_name, q.percentage, q.rank_num
+          FROM quiz_submissions q
+          JOIN students s ON s.student_id = q.student_id
+          WHERE q.event_id = ?
+        `).all(eventId) as Array<{ student_id: string; full_name: string; percentage: number | null; rank_num: number | null }>);
+
+  if (targets.length === 0) {
+    return res.json({ ok: true, issuedCount: 0, skippedCount: 0, totalParticipants: 0 });
+  }
+
+  const existingRows = db
+    .prepare('SELECT student_id, certificate_type FROM certificates WHERE event_id = ?')
+    .all(eventId) as Array<{ student_id: string; certificate_type: string }>;
+  const existingSet = new Set(existingRows.map((r) => `${r.student_id}::${r.certificate_type}`));
+
+  const newlyIssuedIds: string[] = [];
+  let skippedCount = 0;
+
+  for (const row of targets) {
+    const typesToEnsure: Array<
+      'Certificate of Participation' | 'Certificate of Excellence' | 'Certificate of Achievement'
+    > = ['Certificate of Participation'];
+    if (row.percentage !== null && Number(row.percentage) >= excellenceThreshold) {
+      typesToEnsure.push('Certificate of Excellence');
+    }
+    if (row.rank_num !== null && Number(row.rank_num) > 0 && Number(row.rank_num) <= 3) {
+      typesToEnsure.push('Certificate of Achievement');
+    }
+
+    let issuedForStudent = false;
+    for (const certType of typesToEnsure) {
+      const key = `${row.student_id}::${certType}`;
+      if (existingSet.has(key)) continue;
+      const cert = issueCertificateRecord(row.student_id, eventId, row.full_name, certType);
+      if (cert?.certificate_id) {
+        existingSet.add(key);
+        newlyIssuedIds.push(String(cert.certificate_id));
+        issuedForStudent = true;
+      }
+    }
+    if (!issuedForStudent) skippedCount++;
+  }
+
+  if (newlyIssuedIds.length > 0) {
+    await waitUpTo(Promise.all(newlyIssuedIds.map((cid) => syncCertificateRecordToGas(cid))), 3500);
+    logActivity(eventId, 'CERTIFICATES_BULK_ISSUED', 'ADMIN', `${newlyIssuedIds.length} certificates issued (${mode})`);
+  }
+
+  res.status(201).json({
+    ok: true,
+    issuedCount: newlyIssuedIds.length,
+    skippedCount,
+    totalParticipants: targets.length,
+  });
 });
 
 app.patch('/api/admin/certificates/:certificateId', requireAdmin, (req, res) => {
@@ -2871,7 +3020,7 @@ app.patch('/api/admin/certificates/:certificateId', requireAdmin, (req, res) => 
   const status = b.status === 'REVOKED' ? 'REVOKED' : b.status === 'VALID' ? 'VALID' : String(existing.certificate_status);
   db.prepare('UPDATE certificates SET student_name = ?, certificate_type = ?, certificate_status = ? WHERE certificate_id = ?')
     .run(studentName, certType, status, cid);
-  syncCertificateRecordToGas(cid);
+  void syncCertificateRecordToGas(cid);
   logActivity(String(existing.event_id), 'CERTIFICATE_UPDATED', 'ADMIN', cid);
   res.json({ ok: true });
 });
@@ -2879,7 +3028,7 @@ app.patch('/api/admin/certificates/:certificateId', requireAdmin, (req, res) => 
 app.patch('/api/admin/certificates/:certificateId/status', requireAdmin, (req, res) => {
   const status = req.body?.status === 'REVOKED' ? 'REVOKED' : 'VALID';
   db.prepare('UPDATE certificates SET certificate_status = ? WHERE certificate_id = ?').run(status, req.params.certificateId);
-  syncCertificateRecordToGas(req.params.certificateId);
+  void syncCertificateRecordToGas(req.params.certificateId);
   logActivity('', 'CERTIFICATE_STATUS_CHANGED', 'ADMIN', `${req.params.certificateId} -> ${status}`);
   res.json({ ok: true, status });
 });
@@ -2891,7 +3040,8 @@ app.delete('/api/admin/certificates/:certificateId', requireAdmin, (req, res) =>
   res.json({ ok: true });
 });
 
-app.get('/api/admin/leads', requireAdmin, (_req, res) => {
+app.get('/api/admin/leads', requireAdmin, async (_req, res) => {
+  await awaitFreshGasPullIfNeeded(3500);
   const leads = db.prepare('SELECT * FROM admission_leads ORDER BY created_at DESC').all();
   res.json({ leads });
 });

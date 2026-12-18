@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Lang, PublicSettings, WorkshopEvent } from './types';
 import { apiRequest } from './utils/api';
-import { getCurrentRoutePath, navigateToRoute } from './utils/routing';
+import { extractGasUrlFromLocation, getCurrentRoutePath, navigateToRoute } from './utils/routing';
+import { registerExternalGasWebhookUrl } from './utils/staticApiEngine';
 import { LandingPage } from './components/LandingPage';
 import { RegistrationForm } from './components/RegistrationForm';
 import { ParticipantDashboard } from './components/ParticipantDashboard';
@@ -105,8 +106,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const gasFromQr = extractGasUrlFromLocation(routePath);
+    if (gasFromQr) {
+      registerExternalGasWebhookUrl(gasFromQr);
+    }
     loadBootstrap(requestedEventId);
-  }, [loadBootstrap, requestedEventId]);
+  }, [loadBootstrap, requestedEventId, routePath]);
+
+  // Keep Landing page live (event status, new live workshops & participant counts)
+  useEffect(() => {
+    if (studentView !== 'LANDING') return;
+    if (pathname !== '/' && !pathname.startsWith('/event/')) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadBootstrap(requestedEventId);
+      }
+    }, 10_000);
+    return () => clearInterval(id);
+  }, [studentView, pathname, requestedEventId, loadBootstrap]);
 
   const renderScreen = () => {
     // Route 1: Admin Dashboard (/admin)
@@ -288,10 +305,14 @@ export default function App() {
             setLang={setLang}
             settings={settings}
             event={event}
-            onBack={() => setStudentView('LANDING')}
+            onBack={() => {
+              setStudentView('LANDING');
+              loadBootstrap(requestedEventId);
+            }}
             onRegistered={(payload) => {
               setStudentSession(payload);
               setStudentView('DASHBOARD');
+              loadBootstrap(requestedEventId);
             }}
           />
         ),

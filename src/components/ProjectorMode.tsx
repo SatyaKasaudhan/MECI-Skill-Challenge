@@ -83,7 +83,10 @@ export function ProjectorMode({ eventId, onExit }: ProjectorModeProps) {
   const revealedPlayedRef = useRef<Set<string>>(new Set());
   const lastSlideRef = useRef<string>('');
 
-  const registrationUrl = buildPublicAppUrl(`/event/${encodeURIComponent(eventId)}`);
+  const registrationUrl = buildPublicAppUrl(
+    `/event/${encodeURIComponent(eventId)}`,
+    data?.settings?.gasWebhookUrl
+  );
 
   useEffect(() => {
     QRCode.toDataURL(registrationUrl, {

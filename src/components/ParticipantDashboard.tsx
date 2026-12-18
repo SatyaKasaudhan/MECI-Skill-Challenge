@@ -10,6 +10,8 @@ import {
   Play,
   RefreshCw,
   Sparkles,
+  Vibrate,
+  VibrateOff,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -23,6 +25,8 @@ import {
   playOptionSelect,
   playQuestionSubmit,
   playQuizSubmitted,
+  triggerHaptic,
+  useHapticEnabled,
   useSoundEnabled,
 } from '../utils/soundHaptics';
 
@@ -102,6 +106,7 @@ export function ParticipantDashboard({
   const [submittingLive, setSubmittingLive] = useState(false);
   const [finishingLiveMode, setFinishingLiveMode] = useState(false);
   const [soundEnabled, setSoundEnabled] = useSoundEnabled();
+  const [hapticEnabled, setHapticEnabled] = useHapticEnabled();
   const revealedCuePlayedRef = useRef<Set<string>>(new Set());
 
   // Exponential backoff polling (5s -> 8s -> 12s -> 18s cap; resets on status change or manual refresh)
@@ -264,26 +269,41 @@ export function ParticipantDashboard({
               }}
               aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
               title={soundEnabled ? 'Sound Effects: ON' : 'Sound Effects: OFF'}
-              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
+              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap"
             >
               {soundEnabled ? <Volume2 className="w-4 h-4 text-[#DC2626]" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+              <span className="hidden md:inline">{soundEnabled ? 'Audio' : 'Muted'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !hapticEnabled;
+                setHapticEnabled(next);
+                if (next) triggerHaptic(22, true);
+              }}
+              aria-label={hapticEnabled ? 'Disable haptic vibration' : 'Enable haptic vibration'}
+              title={hapticEnabled ? 'Haptic Vibration: ON' : 'Haptic Vibration: OFF'}
+              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              {hapticEnabled ? <Vibrate className="w-4 h-4 text-[#DC2626]" /> : <VibrateOff className="w-4 h-4 text-slate-400" />}
+              <span className="hidden md:inline">{hapticEnabled ? 'Haptics' : 'No Vib'}</span>
             </button>
             <button
               onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
+              className="px-3 min-h-[44px] text-xs font-semibold rounded-xl border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] transition-colors whitespace-nowrap"
             >
               {lang === 'en' ? 'हिंदी' : 'English'}
             </button>
             <button
               onClick={() => loadDashboard(true)}
               aria-label="Refresh status"
-              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
+              className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] inline-flex items-center justify-center transition-colors"
             >
               <RefreshCw className="w-4 h-4" />
             </button>
             <button
               onClick={onSignOut}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 inline-flex items-center gap-1 min-h-[36px] hover:border-[#DC2626] transition-colors"
+              className="px-3 min-h-[44px] text-xs font-semibold rounded-xl border border-slate-300 dark:border-zinc-700 inline-flex items-center gap-1 hover:border-[#DC2626] transition-colors whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Exit</span>
@@ -382,7 +402,7 @@ export function ParticipantDashboard({
                       whileTap={{ scale: 0.98 }}
                       disabled={voting}
                       onClick={() => handlePollVote(activePoll.pollId, opt)}
-                      className={`p-3.5 rounded-xl border text-left text-sm font-medium transition-colors min-h-[48px] ${
+                      className={`p-4 rounded-2xl border-2 text-left text-sm sm:text-base font-medium transition-colors min-h-[56px] touch-manipulation ${
                         selected
                           ? 'border-[#DC2626] bg-red-50 dark:bg-red-950/40 text-[#DC2626] dark:text-red-200 font-bold'
                           : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400'
@@ -441,7 +461,7 @@ export function ParticipantDashboard({
                       whileTap={{ scale: 0.98 }}
                       disabled={submittingLive || liveQuestion.revealed}
                       onClick={() => handleLiveQuestionAnswer(liveQuestion.questionId, key)}
-                      className={`p-4 rounded-xl border text-left transition-colors min-h-[54px] ${
+                      className={`p-4 sm:p-5 rounded-2xl border-2 text-left transition-colors min-h-[64px] flex items-center gap-3 touch-manipulation ${
                         isRight
                           ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40'
                           : isMine
@@ -449,8 +469,20 @@ export function ParticipantDashboard({
                           : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400'
                       }`}
                     >
-                      <span className="font-mono font-bold text-xs mr-2">{key}.</span>
-                      <span className="text-sm font-medium">{lang === 'hi' ? opt.hi : opt.en}</span>
+                      <span
+                        className={`w-10 h-10 rounded-xl font-mono font-extrabold text-sm flex items-center justify-center shrink-0 ${
+                          isRight
+                            ? 'bg-emerald-600 text-white'
+                            : isMine
+                            ? 'bg-[#DC2626] text-white'
+                            : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200'
+                        }`}
+                      >
+                        {key}
+                      </span>
+                      <span className="text-sm sm:text-base font-semibold leading-snug">
+                        {lang === 'hi' ? opt.hi : opt.en}
+                      </span>
                     </motion.button>
                   );
                 })}

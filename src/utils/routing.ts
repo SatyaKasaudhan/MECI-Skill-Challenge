@@ -45,17 +45,81 @@ export function navigateToRoute(path: string): void {
   }
 }
 
+/** Validate that a Google Apps Script Web App URL uses strict HTTPS Google domains. */
+export function isValidGasUrl(rawUrl?: string | null): boolean {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return false;
+  try {
+    const u = new URL(trimmed);
+    return (
+      u.protocol === 'https:' &&
+      (u.hostname === 'script.google.com' || u.hostname === 'script.googleusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Extract compact query parameter (?s=<deploymentId> or ?gas=<url>) so QR codes
+ * scanned on any mobile device auto-connect to the organizer's live Google Sheet.
+ */
+function buildGasQueryParam(gasWebhookUrl?: string | null): string {
+  const url = String(gasWebhookUrl || '').trim();
+  if (!isValidGasUrl(url)) return '';
+  const match = url.match(/^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]+)\/exec\/?$/);
+  if (match) {
+    return `s=${encodeURIComponent(match[1])}`;
+  }
+  return `gas=${encodeURIComponent(url)}`;
+}
+
+/** Extract and reconstruct a Google Apps Script Web App URL from current route or window query params. */
+export function extractGasUrlFromLocation(routePath = ''): string {
+  if (typeof window === 'undefined') return '';
+  const sources: URLSearchParams[] = [];
+  if (routePath) {
+    try {
+      sources.push(new URL(routePath, window.location.origin).searchParams);
+    } catch {
+      // ignore malformed routePath
+    }
+  }
+  sources.push(new URLSearchParams(window.location.search));
+  if (window.location.hash.includes('?')) {
+    const hashQuery = window.location.hash.slice(window.location.hash.indexOf('?'));
+    sources.push(new URLSearchParams(hashQuery));
+  }
+
+  for (const params of sources) {
+    const scriptId = (params.get('s') || '').trim();
+    if (scriptId && /^[A-Za-z0-9_-]{15,200}$/.test(scriptId)) {
+      return `https://script.google.com/macros/s/${scriptId}/exec`;
+    }
+    const rawGas = (params.get('gas') || '').trim();
+    if (rawGas && isValidGasUrl(rawGas)) {
+      return rawGas;
+    }
+  }
+  return '';
+}
+
 /** Build a shareable full URL (for QR codes, copy-link buttons, and verification links). */
-export function buildPublicAppUrl(path: string): string {
+export function buildPublicAppUrl(path: string, gasWebhookUrl?: string | null): string {
   if (typeof window === 'undefined') return path;
   const normalized = normalizeRoute(path);
+  const gasParam = IS_STATIC_GH_PAGES ? buildGasQueryParam(gasWebhookUrl) : '';
+  const withGas = gasParam
+    ? `${normalized}${normalized.includes('?') ? '&' : '?'}${gasParam}`
+    : normalized;
+
   if (IS_STATIC_GH_PAGES) {
     const basePathname = window.location.pathname.endsWith('/')
       ? window.location.pathname
       : `${window.location.pathname}/`;
-    return `${window.location.origin}${basePathname}#${normalized}`;
+    return `${window.location.origin}${basePathname}#${withGas}`;
   }
-  return `${window.location.origin}${normalized}`;
+  return `${window.location.origin}${withGas}`;
 }
 
 /** Build an <a href="..."> value for internal links. */

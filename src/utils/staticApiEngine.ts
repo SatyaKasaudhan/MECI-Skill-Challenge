@@ -6,7 +6,8 @@
  * Projector Mode, and Admin Dashboard) runs 100% live on GitHub Pages without
  * requiring a separate Node.js server.
  */
-import { QUESTION_BANK_100 } from '../../server/questionBankData';
+import { QUESTION_BANK_100, type SeedQuestion } from '../../server/questionBankData';
+import { parseQuestionsCsv } from '../../server/csvQuestionParser';
 import {
   DEFAULT_DIRECTOR_PHOTO_URL,
   DEFAULT_LOGO_URL,
@@ -14,9 +15,21 @@ import {
   DEFAULT_WEBSITE_URL,
 } from '../i18n';
 import type { CertificateRecord, LeaderboardEntry, PublicSettings, WorkshopEvent } from '../types';
+import { isValidGasUrl } from './routing';
 
 const STORAGE_KEY = 'meci_gh_pages_store_v2';
 const ENV_GAS_URL = String(import.meta.env.VITE_GAS_WEBHOOK_URL || '').trim();
+
+function normalizeIndianMobile(raw: unknown): string {
+  let digits = String(raw ?? '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+  return /^[6-9]\d{9}$/.test(digits) ? digits : '';
+}
+
+function randomCode(len = 3): string {
+  return Math.random().toString(36).slice(2, 2 + len).toUpperCase().padEnd(len, 'X');
+}
 
 interface StaticStudent {
   student_id: string;
@@ -115,6 +128,20 @@ interface StaticStore {
   studentSessions: Record<string, { studentId: string; eventId: string }>;
   adminTokens: string[];
   adminPasswordHash?: string;
+  customQuestions?: SeedQuestion[];
+  deletedQuestionIds?: string[];
+}
+
+function getAllStaticQuestions(store: StaticStore): SeedQuestion[] {
+  const deleted = new Set(store.deletedQuestionIds || []);
+  const map = new Map<string, SeedQuestion>();
+  for (const q of QUESTION_BANK_100) {
+    if (!deleted.has(q.questionId)) map.set(q.questionId, q);
+  }
+  for (const q of store.customQuestions || []) {
+    if (!deleted.has(q.questionId)) map.set(q.questionId, q);
+  }
+  return Array.from(map.values());
 }
 
 function istNow(): string {
@@ -287,7 +314,7 @@ function buildStaticSheetsSnapshot(store: StaticStore): Record<string, string[][
     ],
     Questions: [
       ['QuestionID', 'Category', 'QuestionEnglish', 'QuestionHindi', 'OptionAEnglish', 'OptionAHindi', 'OptionBEnglish', 'OptionBHindi', 'OptionCEnglish', 'OptionCHindi', 'OptionDEnglish', 'OptionDHindi', 'CorrectOption', 'ExplanationEnglish', 'ExplanationHindi', 'Difficulty', 'Marks', 'Status'],
-      ...QUESTION_BANK_100.map((q) => [
+      ...getAllStaticQuestions(store).map((q) => [
         q.questionId, q.category, q.questionEn, q.questionHi,
         q.optionAEn, q.optionAHi, q.optionBEn, q.optionBHi,
         q.optionCEn, q.optionCHi, q.optionDEn, q.optionDHi,
@@ -431,19 +458,21 @@ function importRowsIntoStaticStore(store: StaticStore, sheetName: string, rows: 
       }
       imported++;
     }
-    if (!store.defaultEventId && store.events[0]) {
-      store.defaultEventId = store.events[0].event_id;
+    if (!store.defaultEventId && store.events.length > 0) {
+      const liveEv = store.events.find((e) => e.workshop_status === 'LIVE');
+      store.defaultEventId = liveEv?.event_id || store.events[0].event_id;
     }
   } else if (sheetName === 'Students') {
     for (let i = 1; i < rows.length; i++) {
       const c = (rows[i] || []).map((x) => String(x ?? '').trim());
-      const mob = c[3].replace(/\D/g, '');
-      if (!c[2] || !/^[6-9]\d{9}$/.test(mob)) continue;
+      const mob = normalizeIndianMobile(c[3]);
+      if (!c[2] || !mob) continue;
       const evId = store.events.some((e) => e.event_id === c[1]) ? c[1] : store.events[0]?.event_id || '';
       if (!evId) continue;
       const sid = c[0] || `MECI-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}${i}`;
       const existing = store.students.find((s) => s.student_id === sid);
       if (existing) {
+        existing.event_id = evId;
         existing.full_name = c[2];
         existing.mobile_number = mob;
         existing.email = c[4] || '';
@@ -453,6 +482,7 @@ function importRowsIntoStaticStore(store: StaticStore, sheetName: string, rows: 
         existing.city = c[8] || '';
         existing.interested_course = c[9] || 'Not Decided';
         existing.knowledge_level = c[10] || 'Beginner';
+        existing.registration_time = c[11] || existing.registration_time;
       } else {
         store.students.push({
           student_id: sid,
@@ -552,8 +582,8 @@ function importRowsIntoStaticStore(store: StaticStore, sheetName: string, rows: 
   } else if (sheetName === 'AdmissionLeads') {
     for (let i = 1; i < rows.length; i++) {
       const c = (rows[i] || []).map((x) => String(x ?? '').trim());
-      const mob = c[4].replace(/\D/g, '');
-      if (!c[3] || !/^[6-9]\d{9}$/.test(mob)) continue;
+      const mob = normalizeIndianMobile(c[4]);
+      if (!c[3] || !mob) continue;
       const leadId = c[0] || `LEAD-SH-${Date.now()}-${i}`;
       const idx = store.leads.findIndex((l) => l.lead_id === leadId);
       const rec: StaticLead = {
@@ -624,18 +654,35 @@ function importRowsIntoStaticStore(store: StaticStore, sheetName: string, rows: 
 }
 
 let lastStaticAutoPullMs = 0;
-let staticAutoPullInFlight = false;
+let staticAutoPullPromise: Promise<Record<string, number>> | null = null;
+
+export function registerExternalGasWebhookUrl(url: string): void {
+  const trimmed = String(url || '').trim();
+  if (!trimmed || !isValidGasUrl(trimmed)) return;
+  const store = loadStore();
+  if (store.settings.gasWebhookUrl !== trimmed) {
+    store.settings.gasWebhookUrl = trimmed;
+    store.settings.googleSheetsAutoPull = store.settings.googleSheetsAutoPull || '1';
+    saveStore(store);
+    lastStaticAutoPullMs = 0;
+  }
+}
+
+export function getRegisteredGasWebhookUrl(): string {
+  const store = loadStore();
+  return String(store.settings.gasWebhookUrl || ENV_GAS_URL || '').trim();
+}
 
 async function pullAllStaticGas(store: StaticStore, force = false): Promise<Record<string, number>> {
   const url = (store.settings.gasWebhookUrl || ENV_GAS_URL || '').trim();
   if (!url) return {};
   if (!force && store.settings.googleSheetsAutoPull === '0') return {};
+  if (staticAutoPullPromise) return staticAutoPullPromise;
   const now = Date.now();
-  if (!force && (staticAutoPullInFlight || now - lastStaticAutoPullMs < 25_000)) return {};
+  if (!force && now - lastStaticAutoPullMs < 4_000) return {};
 
-  staticAutoPullInFlight = true;
   lastStaticAutoPullMs = now;
-  try {
+  const task = (async () => {
     let sheetsMap: Record<string, string[][]> = {};
     try {
       const res = await callBrowserGasWebhook<{ ok: boolean; sheets?: Record<string, string[][]> }>(url, {
@@ -656,27 +703,77 @@ async function pullAllStaticGas(store: StaticStore, force = false): Promise<Reco
         }
       }
     }
+    const latest = loadStore();
     const counts: Record<string, number> = {};
     for (const tab of STATIC_SYNC_TABS) {
-      counts[tab] = importRowsIntoStaticStore(store, tab, sheetsMap[tab] || []);
+      counts[tab] = importRowsIntoStaticStore(latest, tab, sheetsMap[tab] || []);
     }
+    // Sync mutations back onto caller's in-memory store reference as well
+    store.settings = latest.settings;
+    store.defaultEventId = latest.defaultEventId;
+    store.events = latest.events;
+    store.eventQuestions = latest.eventQuestions;
+    store.students = latest.students;
+    store.submissions = latest.submissions;
+    store.certificates = latest.certificates;
+    store.polls = latest.polls;
+    store.leads = latest.leads;
     saveStore(store);
     return counts;
+  })();
+
+  staticAutoPullPromise = task;
+  try {
+    return await task;
   } finally {
-    staticAutoPullInFlight = false;
+    staticAutoPullPromise = null;
   }
 }
 
-function mirrorStaticRowToGas(store: StaticStore, sheetName: string, keyColumn: string, keyValue: string, row: unknown[]) {
+async function mirrorStaticRowToGasAsync(
+  store: StaticStore,
+  sheetName: string,
+  keyColumn: string,
+  keyValue: string,
+  row: unknown[],
+  maxWaitMs = 7000
+): Promise<void> {
   const url = (store.settings.gasWebhookUrl || ENV_GAS_URL || '').trim();
   if (!url) return;
-  void callBrowserGasWebhook(url, {
+  const reqPromise = callBrowserGasWebhook(url, {
     action: 'UPSERT_ROW',
     sheetName,
     keyColumn,
     keyValue,
     row: row.map((v) => String(v ?? '')),
-  }).catch(() => {});
+  }).catch(() => undefined);
+
+  await Promise.race([
+    reqPromise,
+    new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+  ]);
+}
+
+async function mirrorStaticDeleteToGasAsync(
+  store: StaticStore,
+  sheetName: string,
+  keyColumn: string,
+  keyValue: string,
+  maxWaitMs = 6000
+): Promise<void> {
+  const url = (store.settings.gasWebhookUrl || ENV_GAS_URL || '').trim();
+  if (!url) return;
+  const reqPromise = callBrowserGasWebhook(url, {
+    action: 'DELETE_ROW',
+    sheetName,
+    keyColumn,
+    keyValue,
+  }).catch(() => undefined);
+
+  await Promise.race([
+    reqPromise,
+    new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+  ]);
 }
 
 function recomputeRanks(store: StaticStore, eventId: string): void {
@@ -731,9 +828,15 @@ function saveStore(store: StaticStore): void {
 }
 
 function withEventCounts(store: StaticStore, ev: WorkshopEvent): WorkshopEvent {
+  const regCount = store.students.filter((s) => s.event_id === ev.event_id).length;
+  const subCount = store.submissions.filter((q) => q.event_id === ev.event_id).length;
+  const linkedCount = (store.eventQuestions[ev.event_id] || []).length || ev.total_questions || 15;
   return {
     ...ev,
-    registered_count: store.students.filter((s) => s.event_id === ev.event_id).length,
+    registered_count: regCount,
+    student_count: regCount,
+    submission_count: subCount,
+    linked_question_count: linkedCount,
   };
 }
 
@@ -791,22 +894,27 @@ export async function handleStaticApiRequest<T>(
   // 1. PUBLIC BOOTSTRAP
   if (method === 'GET' && pathname === '/api/public/bootstrap') {
     await pullAllStaticGas(store).catch(() => {});
-    const reqEvId = params.get('eventId') || store.defaultEventId;
+    const reqEvId = params.get('eventId') || '';
     const found =
-      store.events.find((e) => e.event_id === reqEvId) ||
+      (reqEvId ? store.events.find((e) => e.event_id === reqEvId) : undefined) ||
+      store.events.find((e) => e.event_id === store.defaultEventId && e.is_archived === 0) ||
+      store.events.find((e) => e.workshop_status === 'LIVE' && e.is_archived === 0) ||
+      store.events.find((e) => e.is_archived === 0) ||
       store.events[0] ||
       null;
     return {
       settings: store.settings,
       event: found ? withEventCounts(store, found) : null,
-      activeEvents: store.events.map((e) => ({
-        event_id: e.event_id,
-        event_name: e.event_name,
-        institution_name: e.institution_name,
-        event_date: e.event_date,
-        workshop_status: e.workshop_status,
-        registration_status: e.registration_status,
-      })),
+      activeEvents: store.events
+        .filter((e) => e.is_archived === 0)
+        .map((e) => ({
+          event_id: e.event_id,
+          event_name: e.event_name,
+          institution_name: e.institution_name,
+          event_date: e.event_date,
+          workshop_status: e.workshop_status,
+          registration_status: e.registration_status,
+        })),
     } as T;
   }
 
@@ -844,6 +952,7 @@ export async function handleStaticApiRequest<T>(
   // 3. PUBLIC EVENT LEADERBOARD
   const lbMatch = pathname.match(/^\/api\/public\/leaderboard\/([^/]+)$/);
   if (method === 'GET' && lbMatch) {
+    await pullAllStaticGas(store).catch(() => {});
     const evId = decodeURIComponent(lbMatch[1]);
     const ev = store.events.find((e) => e.event_id === evId);
     if (!ev) httpError(404, 'Event not found.');
@@ -880,6 +989,7 @@ export async function handleStaticApiRequest<T>(
   // 4. PUBLIC PRESENTER
   const presMatch = pathname.match(/^\/api\/public\/presenter\/([^/]+)$/);
   if (method === 'GET' && presMatch) {
+    await pullAllStaticGas(store).catch(() => {});
     const evId = decodeURIComponent(presMatch[1]);
     const ev = store.events.find((e) => e.event_id === evId) || store.events[0];
     if (!ev) httpError(404, 'Workshop event not found.');
@@ -923,10 +1033,13 @@ export async function handleStaticApiRequest<T>(
 
   // 5. PUBLIC CERTIFICATE VERIFICATION
   if (method === 'GET' && pathname === '/api/public/verify') {
+    await pullAllStaticGas(store).catch(() => {});
     const tok = (params.get('token') || '').trim();
     const certId = (params.get('certificateId') || '').trim();
     const cert = store.certificates.find(
-      (c) => (tok && c.verification_token === tok) || (certId && c.certificate_id.toUpperCase() === certId.toUpperCase())
+      (c) =>
+        (tok && (c.verification_token === tok || c.certificate_id.toUpperCase() === tok.toUpperCase())) ||
+        (certId && c.certificate_id.toUpperCase() === certId.toUpperCase())
     );
     if (!cert) {
       return { valid: false, status: 'NOT_FOUND', message: 'No official MECI certificate matches that ID or verification token.' } as T;
@@ -935,26 +1048,26 @@ export async function handleStaticApiRequest<T>(
     return {
       valid: cert.certificate_status === 'VALID',
       status: cert.certificate_status,
-      certificate: {
-        certificateId: cert.certificate_id,
-        studentName: cert.student_name,
-        certificateType: cert.certificate_type,
-        issueDate: cert.issue_date,
-        eventName: ev?.event_name || 'MECI Digital Skills Workshop',
-        institutionName: ev?.institution_name || store.settings.instituteName,
-        eventDate: ev?.event_date || cert.issue_date,
-        instructor: ev?.instructor || store.settings.directorName,
-        issuer: store.settings.instituteName,
-      },
+      certificateId: cert.certificate_id,
+      studentName: cert.student_name,
+      certificateType: cert.certificate_type,
+      workshopName: ev?.event_name || 'MECI Digital Skills Workshop',
+      institutionName: ev?.institution_name || store.settings.instituteName,
+      eventDate: ev?.event_date || cert.issue_date,
+      duration: ev?.duration || '',
+      issueDate: cert.issue_date,
+      issuingInstitute: store.settings.instituteName || 'Marvellous Education Computer Institute (MECI)',
+      location: store.settings.location || 'Birdpur, Siddharthnagar, Uttar Pradesh, India',
     } as T;
   }
 
   // 6. PUBLIC REGISTER
   if (method === 'POST' && pathname === '/api/public/register') {
+    await pullAllStaticGas(store).catch(() => {});
     const eventId = String(body.eventId || store.defaultEventId);
-    const fullName = String(body.fullName || '').trim();
-    const mobileNumber = String(body.mobileNumber || '').replace(/\D/g, '');
-    if (!fullName || mobileNumber.length !== 10) {
+    const fullName = String(body.fullName || '').trim().replace(/\s+/g, ' ');
+    const mobileNumber = normalizeIndianMobile(body.mobileNumber);
+    if (!fullName || !mobileNumber) {
       httpError(400, 'Please enter a valid full name and 10-digit Indian mobile number.');
     }
     const ev = store.events.find((e) => e.event_id === eventId);
@@ -969,9 +1082,12 @@ export async function handleStaticApiRequest<T>(
       });
     }
 
-    const code = ev.event_id.split('-')[1] || 'WS';
+    const code = (ev.event_id.split('-')[1] || 'WS').slice(0, 6);
     const nextNum = store.students.filter((s) => s.event_id === eventId).length + 1;
-    const studentId = `MECI-${code}-${String(nextNum).padStart(5, '0')}`;
+    let studentId = `MECI-${code}-${String(nextNum).padStart(4, '0')}${randomCode(2)}`;
+    while (store.students.some((s) => s.student_id === studentId)) {
+      studentId = `MECI-${code}-${String(nextNum).padStart(4, '0')}${randomCode(2)}`;
+    }
     const recoveryCode = String(Math.floor(100000 + Math.random() * 900000));
     const sessToken = `gh_stu_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -997,7 +1113,7 @@ export async function handleStaticApiRequest<T>(
     store.students.push(regRecord);
     store.studentSessions[sessToken] = { studentId, eventId };
     saveStore(store);
-    mirrorStaticRowToGas(store, 'Students', 'StudentID', studentId, [
+    await mirrorStaticRowToGasAsync(store, 'Students', 'StudentID', studentId, [
       regRecord.student_id, regRecord.event_id, regRecord.full_name, regRecord.mobile_number,
       regRecord.email, regRecord.institution, regRecord.course, regRecord.semester,
       regRecord.city, regRecord.interested_course, regRecord.knowledge_level,
@@ -1015,8 +1131,9 @@ export async function handleStaticApiRequest<T>(
 
   // 7. PUBLIC RECOVER
   if (method === 'POST' && pathname === '/api/public/recover') {
+    await pullAllStaticGas(store).catch(() => {});
     const sid = String(body.studentId || '').trim().toUpperCase();
-    const mobile = String(body.mobileNumber || '').replace(/\D/g, '');
+    const mobile = normalizeIndianMobile(body.mobileNumber);
     const code = String(body.recoveryCode || '').trim();
     const name = String(body.fullName || '').trim().toLowerCase();
     const st = store.students.find((s) => s.student_id.toUpperCase() === sid && s.mobile_number === mobile);
@@ -1037,13 +1154,17 @@ export async function handleStaticApiRequest<T>(
 
   // 8. PUBLIC LEAD
   if (method === 'POST' && pathname === '/api/public/lead') {
-    const leadId = `LEAD-${Date.now().toString().slice(-6)}`;
+    const mobile = normalizeIndianMobile(body.mobile);
+    if (!String(body.studentName || '').trim() || !mobile) {
+      httpError(400, 'Please enter your name and valid 10-digit Indian mobile number.');
+    }
+    const leadId = `LEAD-${Date.now().toString().slice(-6)}-${randomCode(2)}`;
     const leadRec: StaticLead = {
       lead_id: leadId,
       student_id: String(body.studentId || ''),
       event_id: String(body.eventId || ''),
-      student_name: String(body.studentName || ''),
-      mobile: String(body.mobile || ''),
+      student_name: String(body.studentName || '').trim(),
+      mobile,
       interested_course: String(body.interestedCourse || 'ADCA'),
       demo_class_date: String(body.demoClassDate || ''),
       consent_status: 'EXPLICIT_ENQUIRY',
@@ -1054,7 +1175,7 @@ export async function handleStaticApiRequest<T>(
     };
     store.leads.unshift(leadRec);
     saveStore(store);
-    mirrorStaticRowToGas(store, 'AdmissionLeads', 'LeadID', leadId, [
+    await mirrorStaticRowToGasAsync(store, 'AdmissionLeads', 'LeadID', leadId, [
       leadRec.lead_id, leadRec.student_id, leadRec.event_id, leadRec.student_name, leadRec.mobile,
       leadRec.interested_course, leadRec.demo_class_date, leadRec.consent_status, leadRec.lead_status,
       leadRec.follow_up_date, leadRec.remarks,
@@ -1074,6 +1195,7 @@ export async function handleStaticApiRequest<T>(
 
   // 9. STUDENT DASHBOARD
   if (method === 'GET' && pathname === '/api/student/dashboard') {
+    await pullAllStaticGas(store).catch(() => {});
     const { st, ev } = requireStudent();
     const sub = store.submissions.find((s) => s.student_id === st.student_id && s.event_id === ev.event_id) || null;
     const certs = store.certificates.filter((c) => c.student_id === st.student_id && c.event_id === ev.event_id);
@@ -1122,14 +1244,18 @@ export async function handleStaticApiRequest<T>(
     } as T;
   }
 
-  // 10. STUDENT POLL VOTE
-  if (method === 'POST' && pathname === '/api/student/poll/vote') {
+  // 10. STUDENT POLL VOTE (supports both /poll-vote and /poll/vote)
+  if (method === 'POST' && (pathname === '/api/student/poll-vote' || pathname === '/api/student/poll/vote')) {
     const { st } = requireStudent();
     const poll = store.polls.find((p) => p.poll_id === String(body.pollId || ''));
     if (!poll || poll.status !== 'OPEN') httpError(400, 'Poll is closed.');
-    poll.votes[st.student_id] = String(body.selectedOption || '');
+    const selectedOption = String(body.selectedOption || '');
+    poll.votes[st.student_id] = selectedOption;
     saveStore(store);
-    return { ok: true } as T;
+    await mirrorStaticRowToGasAsync(store, 'PollResponses', 'PollID', poll.poll_id, [
+      poll.poll_id, st.student_id, selectedOption, istNow(),
+    ]);
+    return { ok: true, selectedOption } as T;
   }
 
   // 11. STUDENT QUIZ START
@@ -1160,7 +1286,7 @@ export async function handleStaticApiRequest<T>(
       store.attempts[key] = att;
       saveStore(store);
     }
-    const qMap = new Map(QUESTION_BANK_100.map((q) => [q.questionId, q]));
+    const qMap = new Map(getAllStaticQuestions(store).map((q) => [q.questionId, q]));
     const questions = att.question_ids
       .map((id) => qMap.get(id))
       .filter((q): q is NonNullable<typeof q> => Boolean(q))
@@ -1212,7 +1338,7 @@ export async function handleStaticApiRequest<T>(
     const att = store.attempts[`${ev.event_id}:${st.student_id}`];
     const submittedAnswers = (body.answers as Record<string, string>) || att?.saved_answers || {};
     const qIds = att?.question_ids || store.eventQuestions[ev.event_id] || QUESTION_BANK_100.slice(0, 15).map((q) => q.questionId);
-    const qMap = new Map(QUESTION_BANK_100.map((q) => [q.questionId, q]));
+    const qMap = new Map(getAllStaticQuestions(store).map((q) => [q.questionId, q]));
 
     let correct = 0;
     let incorrect = 0;
@@ -1242,7 +1368,7 @@ export async function handleStaticApiRequest<T>(
     const pct = totalMarks > 0 ? Number(((obtainedMarks / totalMarks) * 100).toFixed(1)) : 0;
     const nowMs = Date.now();
     const timeSec = Math.max(15, Math.round((nowMs - (att?.started_at_ms || nowMs - 180_000)) / 1000));
-    const subId = `SUB-${ev.event_id}-${Date.now().toString().slice(-5)}`;
+    const subId = `SUB-${ev.event_id}-${Date.now().toString(36).toUpperCase()}-${randomCode(3)}`;
 
     store.submissions.push({
       submission_id: subId,
@@ -1267,10 +1393,12 @@ export async function handleStaticApiRequest<T>(
     recomputeRanks(store, ev.event_id);
 
     // Issue Participation (+ Excellence if >= 80%)
-    const evCode = ev.event_id.split('-')[1] || 'WS';
+    const evCode = (ev.event_id.split('-')[1] || 'WS').slice(0, 6);
     const year = new Date().getFullYear();
-    const nextSeq = () => String(store.certificates.length + 1).padStart(5, '0');
-    const pCertId = `MECI-${evCode}-${year}-${nextSeq()}`;
+    const nextCertId = () => `MECI-${evCode}-${year}-${String(store.certificates.length + 1).padStart(4, '0')}${randomCode(3)}`;
+    const mirrorPromises: Promise<void>[] = [];
+
+    const pCertId = nextCertId();
     const pCert: CertificateRecord = {
       certificate_id: pCertId,
       student_id: st.student_id,
@@ -1284,12 +1412,15 @@ export async function handleStaticApiRequest<T>(
       certificate_status: 'VALID',
     };
     store.certificates.push(pCert);
-    mirrorStaticRowToGas(store, 'Certificates', 'CertificateID', pCert.certificate_id, [
-      pCert.certificate_id, pCert.student_id, pCert.event_id, pCert.student_name, pCert.certificate_type,
-      pCert.issue_date, pCert.verification_token, '', 0, '', 'VALID',
-    ]);
+    mirrorPromises.push(
+      mirrorStaticRowToGasAsync(store, 'Certificates', 'CertificateID', pCert.certificate_id, [
+        pCert.certificate_id, pCert.student_id, pCert.event_id, pCert.student_name, pCert.certificate_type,
+        pCert.issue_date, pCert.verification_token, '', 0, '', 'VALID',
+      ])
+    );
+
     if (pct >= (ev.excellence_threshold || 80)) {
-      const eCertId = `MECI-${evCode}-${year}-${nextSeq()}`;
+      const eCertId = nextCertId();
       const eCert: CertificateRecord = {
         certificate_id: eCertId,
         student_id: st.student_id,
@@ -1303,23 +1434,28 @@ export async function handleStaticApiRequest<T>(
         certificate_status: 'VALID',
       };
       store.certificates.push(eCert);
-      mirrorStaticRowToGas(store, 'Certificates', 'CertificateID', eCert.certificate_id, [
-        eCert.certificate_id, eCert.student_id, eCert.event_id, eCert.student_name, eCert.certificate_type,
-        eCert.issue_date, eCert.verification_token, '', 0, '', 'VALID',
-      ]);
+      mirrorPromises.push(
+        mirrorStaticRowToGasAsync(store, 'Certificates', 'CertificateID', eCert.certificate_id, [
+          eCert.certificate_id, eCert.student_id, eCert.event_id, eCert.student_name, eCert.certificate_type,
+          eCert.issue_date, eCert.verification_token, '', 0, '', 'VALID',
+        ])
+      );
     }
 
     const latestSub = store.submissions.find((s) => s.submission_id === subId);
     if (latestSub) {
-      mirrorStaticRowToGas(store, 'QuizSubmissions', 'SubmissionID', subId, [
-        latestSub.submission_id, latestSub.student_id, latestSub.event_id, latestSub.total_questions,
-        latestSub.attempted, latestSub.correct, latestSub.incorrect, latestSub.unattempted,
-        latestSub.obtained_marks, latestSub.total_marks, latestSub.percentage, latestSub.start_time,
-        latestSub.submission_time, latestSub.time_taken_seconds, latestSub.rank_num ?? '', latestSub.performance,
-      ]);
+      mirrorPromises.push(
+        mirrorStaticRowToGasAsync(store, 'QuizSubmissions', 'SubmissionID', subId, [
+          latestSub.submission_id, latestSub.student_id, latestSub.event_id, latestSub.total_questions,
+          latestSub.attempted, latestSub.correct, latestSub.incorrect, latestSub.unattempted,
+          latestSub.obtained_marks, latestSub.total_marks, latestSub.percentage, latestSub.start_time,
+          latestSub.submission_time, latestSub.time_taken_seconds, latestSub.rank_num ?? '', latestSub.performance,
+        ])
+      );
     }
 
     saveStore(store);
+    await Promise.all(mirrorPromises);
     return { submissionId: subId, percentage: pct } as T;
   }
 
@@ -1329,7 +1465,7 @@ export async function handleStaticApiRequest<T>(
     const sub = store.submissions.find((s) => s.student_id === st.student_id && s.event_id === ev.event_id);
     if (!sub) httpError(404, 'No quiz submission found yet.');
     const perf = perfCategory(sub.percentage);
-    const qMap = new Map(QUESTION_BANK_100.map((q) => [q.questionId, q]));
+    const qMap = new Map(getAllStaticQuestions(store).map((q) => [q.questionId, q]));
     const certs = store.certificates.filter((c) => c.student_id === st.student_id && c.event_id === ev.event_id);
 
     return {
@@ -1541,6 +1677,7 @@ export async function handleStaticApiRequest<T>(
     }
 
     if (method === 'GET' && pathname === '/api/admin/overview') {
+      await pullAllStaticGas(store).catch(() => {});
       const totalSubs = store.submissions.length;
       const avgScore =
         totalSubs > 0
@@ -1668,7 +1805,7 @@ export async function handleStaticApiRequest<T>(
         kpis: {
           totalEvents: store.events.length,
           totalStudents: store.students.length,
-          activeParticipants: Object.keys(store.studentSessions || {}).length,
+          activeParticipants: store.students.length,
           quizSubmissions: totalSubs,
           certificatesIssued: store.certificates.length,
           certDownloads,
@@ -1699,17 +1836,25 @@ export async function handleStaticApiRequest<T>(
       if (newAdminPwd.length > 0) {
         if (newAdminPwd.length < 8) httpError(400, 'Admin password must be at least 8 characters.');
         store.adminPasswordHash = await hashBrowserPassword(newAdminPwd);
-        mirrorStaticRowToGas(store, 'Settings', 'SettingKey', 'AdminPassword', ['AdminPassword', newAdminPwd]);
+        await mirrorStaticRowToGasAsync(store, 'Settings', 'SettingKey', 'AdminPassword', ['AdminPassword', newAdminPwd]);
       }
       const { newAdminPassword: _skipPwd, ...rest } = rawIncoming;
       void _skipPwd;
       store.settings = { ...store.settings, ...(rest as Partial<PublicSettings>) };
       if (rest.defaultEventId !== undefined) store.defaultEventId = String(rest.defaultEventId || '');
       saveStore(store);
+      const mirrorSettings: Promise<void>[] = [];
+      for (const [k, v] of Object.entries(rest)) {
+        if (!k.endsWith('DataUrl') && k !== 'gasWebhookUrl' && k !== 'gasWebhookSecret' && k !== 'gasWebhookSecretConfigured') {
+          mirrorSettings.push(mirrorStaticRowToGasAsync(store, 'Settings', 'SettingKey', k, [k, String(v ?? '')], 4000));
+        }
+      }
+      if (mirrorSettings.length > 0) await Promise.all(mirrorSettings);
       return { ok: true, settings: store.settings } as T;
     }
 
     if (method === 'GET' && pathname === '/api/admin/sheets/snapshot') {
+      await pullAllStaticGas(store).catch(() => {});
       return { sheets: buildStaticSheetsSnapshot(store), exportedAt: istNow() } as T;
     }
 
@@ -1744,10 +1889,11 @@ export async function handleStaticApiRequest<T>(
     }
 
     if (method === 'GET' && pathname === '/api/admin/events') {
+      await pullAllStaticGas(store).catch(() => {});
       return { events: store.events.map((e) => withEventCounts(store, e)) } as T;
     }
     if (method === 'POST' && pathname === '/api/admin/events') {
-      const evId = String(body.eventId || `MECI-WS-${Date.now().toString().slice(-4)}`).toUpperCase();
+      const evId = String(body.eventId || `MECI-WS-${Date.now().toString().slice(-4)}`).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
       const ev: WorkshopEvent = {
         event_id: evId,
         event_name: String(body.eventName || 'AI & Digital Skills Workshop'),
@@ -1778,14 +1924,45 @@ export async function handleStaticApiRequest<T>(
         created_at: istNow(),
       };
       store.events.unshift(ev);
-      if (!store.defaultEventId) store.defaultEventId = evId;
+      store.defaultEventId = evId;
+      store.settings.defaultEventId = evId;
       store.eventQuestions[evId] = QUESTION_BANK_100.slice(0, 15).map((q) => q.questionId);
       saveStore(store);
-      mirrorStaticRowToGas(store, 'Events', 'EventID', evId, [
-        ev.event_id, ev.event_name, ev.institution_name, ev.event_date, ev.duration, ev.instructor,
-        ev.registration_status, ev.workshop_status, ev.quiz_status, ev.certificate_status, ev.created_at,
+      await Promise.all([
+        mirrorStaticRowToGasAsync(store, 'Events', 'EventID', evId, [
+          ev.event_id, ev.event_name, ev.institution_name, ev.event_date, ev.duration, ev.instructor,
+          ev.registration_status, ev.workshop_status, ev.quiz_status, ev.certificate_status, ev.created_at,
+        ]),
+        mirrorStaticRowToGasAsync(store, 'Settings', 'SettingKey', 'defaultEventId', ['defaultEventId', evId]),
       ]);
-      return { event: ev } as T;
+      return { event: withEventCounts(store, ev) } as T;
+    }
+
+    const evDupMatch = pathname.match(/^\/api\/admin\/events\/([^/]+)\/duplicate$/);
+    if (method === 'POST' && evDupMatch) {
+      const sourceId = decodeURIComponent(evDupMatch[1]);
+      const source = store.events.find((e) => e.event_id === sourceId);
+      if (!source) httpError(404, 'Source event not found.');
+      const newEventId = String(body.newEventId || `${source.event_id}-COPY-${randomCode(2)}`).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const dup: WorkshopEvent = {
+        ...source,
+        event_id: newEventId,
+        event_name: String(body.eventName || source.event_name),
+        institution_name: String(body.institutionName || source.institution_name),
+        event_date: String(body.eventDate || dateOffset(0)),
+        registration_status: 'OPEN',
+        workshop_status: 'UPCOMING',
+        quiz_status: 'LOCKED',
+        created_at: istNow(),
+      };
+      store.events.unshift(dup);
+      store.eventQuestions[newEventId] = [...(store.eventQuestions[source.event_id] || QUESTION_BANK_100.slice(0, 15).map((q) => q.questionId))];
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'Events', 'EventID', newEventId, [
+        dup.event_id, dup.event_name, dup.institution_name, dup.event_date, dup.duration, dup.instructor,
+        dup.registration_status, dup.workshop_status, dup.quiz_status, dup.certificate_status, dup.created_at,
+      ]);
+      return { event: withEventCounts(store, dup) } as T;
     }
 
     const evPatchMatch = pathname.match(/^\/api\/admin\/events\/([^/]+)$/);
@@ -1803,6 +1980,21 @@ export async function handleStaticApiRequest<T>(
         workshopStatus: 'workshop_status',
         quizStatus: 'quiz_status',
         certificateStatus: 'certificate_status',
+        quizMode: 'quiz_mode',
+        totalQuestions: 'total_questions',
+        marksPerQuestion: 'marks_per_question',
+        negativeMarking: 'negative_marking',
+        passingPercentage: 'passing_percentage',
+        quizDurationMinutes: 'quiz_duration_minutes',
+        questionTimerSeconds: 'question_timer_seconds',
+        certificateType: 'certificate_type',
+        excellenceThreshold: 'excellence_threshold',
+        reviewReleased: 'review_released',
+        leaderboardFinalized: 'leaderboard_finalized',
+        minorConsentRequired: 'minor_consent_required',
+        presenterSlide: 'presenter_slide',
+        countdownEndIso: 'countdown_end_iso',
+        isArchived: 'is_archived',
       };
       Object.entries(body).forEach(([k, v]) => {
         const mapped = fieldMap[k] || (k as keyof WorkshopEvent);
@@ -1810,74 +2002,515 @@ export async function handleStaticApiRequest<T>(
           (ev as unknown as Record<string, unknown>)[mapped] = typeof v === 'boolean' ? (v ? 1 : 0) : v;
         }
       });
-      if (body.makeDefault) store.defaultEventId = evId;
+      const becameDefault = Boolean(body.makeDefault) || body.workshopStatus === 'LIVE';
+      if (becameDefault) {
+        store.defaultEventId = evId;
+        store.settings.defaultEventId = evId;
+      }
       saveStore(store);
-      mirrorStaticRowToGas(store, 'Events', 'EventID', evId, [
-        ev.event_id, ev.event_name, ev.institution_name, ev.event_date, ev.duration, ev.instructor,
-        ev.registration_status, ev.workshop_status, ev.quiz_status, ev.certificate_status, ev.created_at,
-      ]);
-      return { event: ev } as T;
+      const ops: Promise<void>[] = [
+        mirrorStaticRowToGasAsync(store, 'Events', 'EventID', evId, [
+          ev.event_id, ev.event_name, ev.institution_name, ev.event_date, ev.duration, ev.instructor,
+          ev.registration_status, ev.workshop_status, ev.quiz_status, ev.certificate_status, ev.created_at,
+        ]),
+      ];
+      if (becameDefault) {
+        ops.push(mirrorStaticRowToGasAsync(store, 'Settings', 'SettingKey', 'defaultEventId', ['defaultEventId', evId]));
+      }
+      await Promise.all(ops);
+      return { event: withEventCounts(store, ev) } as T;
     }
     if (method === 'DELETE' && evPatchMatch) {
       const evId = decodeURIComponent(evPatchMatch[1]);
       store.events = store.events.filter((e) => e.event_id !== evId);
-      if (store.defaultEventId === evId) store.defaultEventId = store.events[0]?.event_id || '';
+      store.students = store.students.filter((s) => s.event_id !== evId);
+      store.submissions = store.submissions.filter((s) => s.event_id !== evId);
+      store.certificates = store.certificates.filter((c) => c.event_id !== evId);
+      if (store.defaultEventId === evId) {
+        store.defaultEventId = store.events[0]?.event_id || '';
+        store.settings.defaultEventId = store.defaultEventId;
+      }
       saveStore(store);
+      await Promise.all([
+        mirrorStaticDeleteToGasAsync(store, 'Events', 'EventID', evId),
+        mirrorStaticDeleteToGasAsync(store, 'Students', 'EventID', evId),
+        mirrorStaticDeleteToGasAsync(store, 'QuizSubmissions', 'EventID', evId),
+        mirrorStaticDeleteToGasAsync(store, 'Certificates', 'EventID', evId),
+        mirrorStaticRowToGasAsync(store, 'Settings', 'SettingKey', 'defaultEventId', ['defaultEventId', store.defaultEventId]),
+      ]);
       return { ok: true } as T;
     }
 
     if (method === 'GET' && pathname === '/api/admin/students') {
+      await pullAllStaticGas(store).catch(() => {});
       const evId = params.get('eventId') || '';
       const q = (params.get('search') || '').toLowerCase();
       const rows = store.students
         .filter((s) => (!evId || s.event_id === evId))
-        .filter((s) => !q || `${s.full_name} ${s.student_id} ${s.mobile_number} ${s.course}`.toLowerCase().includes(q));
+        .filter((s) => !q || `${s.full_name} ${s.student_id} ${s.mobile_number} ${s.course}`.toLowerCase().includes(q))
+        .map((s) => {
+          const sub = store.submissions.find((x) => x.student_id === s.student_id && x.event_id === s.event_id);
+          return {
+            ...s,
+            obtained_marks: sub?.obtained_marks ?? null,
+            total_marks: sub?.total_marks ?? null,
+            percentage: sub?.percentage ?? null,
+            rank_num: sub?.rank_num ?? null,
+            performance: sub?.performance ?? null,
+            cert_count: store.certificates.filter((c) => c.student_id === s.student_id).length,
+          };
+        });
       return { students: rows } as T;
+    }
+    if (method === 'POST' && pathname === '/api/admin/students') {
+      const eventId = String(body.eventId || store.defaultEventId || store.events[0]?.event_id || '').trim();
+      const fullName = String(body.fullName || '').trim().replace(/\s+/g, ' ');
+      const mobile = normalizeIndianMobile(body.mobileNumber);
+      const ev = store.events.find((e) => e.event_id === eventId);
+      if (!ev || !fullName || !mobile) httpError(400, 'Event, valid full name, and 10-digit Indian mobile number are required.');
+      if (store.students.some((s) => s.event_id === eventId && s.mobile_number === mobile)) {
+        httpError(409, 'This mobile number is already registered in this event.');
+      }
+      const code = (ev.event_id.split('-')[1] || 'WS').slice(0, 6);
+      const nextNum = store.students.filter((s) => s.event_id === eventId).length + 1;
+      const studentId = `MECI-${code}-${String(nextNum).padStart(4, '0')}${randomCode(2)}`;
+      const recoveryCode = String(Math.floor(100000 + Math.random() * 900000));
+      const rec: StaticStudent = {
+        student_id: studentId,
+        event_id: eventId,
+        full_name: fullName,
+        mobile_number: mobile,
+        email: String(body.email || ''),
+        institution: String(body.institution || ev.institution_name),
+        course: String(body.course || 'Student'),
+        semester: String(body.semester || 'Current'),
+        city: String(body.city || ''),
+        interested_course: String(body.interestedCourse || 'Not Decided'),
+        career_interest: '',
+        knowledge_level: String(body.knowledgeLevel || 'Beginner'),
+        registration_time: istNow(),
+        marketing_consent: body.marketingConsent ? 1 : 0,
+        guardian_consent: 0,
+        guardian_name: '',
+        recovery_code: recoveryCode,
+      };
+      store.students.push(rec);
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'Students', 'StudentID', studentId, [
+        rec.student_id, rec.event_id, rec.full_name, rec.mobile_number, rec.email, rec.institution,
+        rec.course, rec.semester, rec.city, rec.interested_course, rec.knowledge_level,
+        rec.registration_time, 'YES', rec.marketing_consent ? 'YES' : 'NO',
+      ]);
+      return { studentId, recoveryCode } as T;
+    }
+    const stuMatch = pathname.match(/^\/api\/admin\/students\/([^/]+)$/);
+    if (method === 'PATCH' && stuMatch) {
+      const sid = decodeURIComponent(stuMatch[1]);
+      const st = store.students.find((s) => s.student_id === sid);
+      if (!st) httpError(404, 'Student not found.');
+      if (body.fullName !== undefined) st.full_name = String(body.fullName).trim();
+      if (body.mobileNumber !== undefined && String(body.mobileNumber).trim()) {
+        const mob = normalizeIndianMobile(body.mobileNumber);
+        if (!mob) httpError(400, 'Invalid 10-digit Indian mobile number.');
+        st.mobile_number = mob;
+      }
+      if (body.email !== undefined) st.email = String(body.email).trim();
+      if (body.institution !== undefined) st.institution = String(body.institution).trim();
+      if (body.course !== undefined) st.course = String(body.course).trim();
+      if (body.semester !== undefined) st.semester = String(body.semester).trim();
+      if (body.city !== undefined) st.city = String(body.city).trim();
+      if (body.interestedCourse !== undefined) st.interested_course = String(body.interestedCourse).trim();
+      if (body.knowledgeLevel !== undefined) st.knowledge_level = String(body.knowledgeLevel).trim();
+      store.certificates.forEach((c) => {
+        if (c.student_id === sid) c.student_name = st.full_name;
+      });
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'Students', 'StudentID', sid, [
+        st.student_id, st.event_id, st.full_name, st.mobile_number, st.email, st.institution,
+        st.course, st.semester, st.city, st.interested_course, st.knowledge_level,
+        st.registration_time, 'YES', st.marketing_consent ? 'YES' : 'NO',
+      ]);
+      return { ok: true } as T;
+    }
+    if (method === 'DELETE' && stuMatch) {
+      const sid = decodeURIComponent(stuMatch[1]);
+      const st = store.students.find((s) => s.student_id === sid);
+      store.students = store.students.filter((s) => s.student_id !== sid);
+      store.submissions = store.submissions.filter((s) => s.student_id !== sid);
+      store.certificates = store.certificates.filter((c) => c.student_id !== sid);
+      if (st) recomputeRanks(store, st.event_id);
+      saveStore(store);
+      await Promise.all([
+        mirrorStaticDeleteToGasAsync(store, 'Students', 'StudentID', sid),
+        mirrorStaticDeleteToGasAsync(store, 'QuizSubmissions', 'StudentID', sid),
+        mirrorStaticDeleteToGasAsync(store, 'Certificates', 'StudentID', sid),
+      ]);
+      return { ok: true } as T;
+    }
+    const stuResetMatch = pathname.match(/^\/api\/admin\/students\/([^/]+)\/reset-quiz$/);
+    if (method === 'POST' && stuResetMatch) {
+      const sid = decodeURIComponent(stuResetMatch[1]);
+      const st = store.students.find((s) => s.student_id === sid);
+      if (!st) httpError(404, 'Student not found.');
+      store.submissions = store.submissions.filter((s) => !(s.student_id === sid && s.event_id === st.event_id));
+      delete store.attempts[`${st.event_id}:${sid}`];
+      recomputeRanks(store, st.event_id);
+      saveStore(store);
+      await mirrorStaticDeleteToGasAsync(store, 'QuizSubmissions', 'StudentID', sid);
+      return { ok: true } as T;
     }
 
     if (method === 'GET' && pathname === '/api/admin/questions') {
       const evId = params.get('eventId') || '';
       const cat = params.get('category') || '';
       const linked = (store.eventQuestions[evId] || []).map((question_id) => ({ question_id }));
-      const qs = QUESTION_BANK_100.filter((q) => !cat || q.category === cat).map((q) => ({
-        question_id: q.questionId,
-        category: q.category,
-        question_en: q.questionEn,
-        question_hi: q.questionHi,
-        option_a_en: q.optionAEn,
-        option_a_hi: q.optionAHi,
-        option_b_en: q.optionBEn,
-        option_b_hi: q.optionBHi,
-        option_c_en: q.optionCEn,
-        option_c_hi: q.optionCHi,
-        option_d_en: q.optionDEn,
-        option_d_hi: q.optionDHi,
-        correct_option: q.correctOption,
-        explanation_en: q.explanationEn,
-        explanation_hi: q.explanationHi,
-        difficulty: q.difficulty,
-        marks: q.marks,
-        status: 'ACTIVE',
-      }));
+      const qs = getAllStaticQuestions(store)
+        .filter((q) => !cat || q.category === cat)
+        .map((q) => ({
+          question_id: q.questionId,
+          category: q.category,
+          question_en: q.questionEn,
+          question_hi: q.questionHi,
+          option_a_en: q.optionAEn,
+          option_a_hi: q.optionAHi,
+          option_b_en: q.optionBEn,
+          option_b_hi: q.optionBHi,
+          option_c_en: q.optionCEn,
+          option_c_hi: q.optionCHi,
+          option_d_en: q.optionDEn,
+          option_d_hi: q.optionDHi,
+          correct_option: q.correctOption,
+          explanation_en: q.explanationEn,
+          explanation_hi: q.explanationHi,
+          difficulty: q.difficulty,
+          marks: q.marks,
+          status: 'ACTIVE',
+        }));
       return { questions: qs, linked } as T;
+    }
+    if (method === 'POST' && pathname === '/api/admin/questions') {
+      const correct = String(body.correctOption || '').toUpperCase();
+      if (!body.questionEn || !body.optionAEn || !body.optionBEn || !['A', 'B', 'C', 'D'].includes(correct)) {
+        httpError(400, 'Question text, options, and valid correct option (A–D) are required.');
+      }
+      const qid = body.questionId
+        ? String(body.questionId).trim()
+        : `Q${String(Date.now()).slice(-5)}-${randomCode(3)}`;
+      const item: SeedQuestion = {
+        questionId: qid,
+        category: String(body.category || 'Computer Fundamentals'),
+        questionEn: String(body.questionEn),
+        questionHi: String(body.questionHi || body.questionEn),
+        optionAEn: String(body.optionAEn),
+        optionAHi: String(body.optionAHi || body.optionAEn),
+        optionBEn: String(body.optionBEn),
+        optionBHi: String(body.optionBHi || body.optionBEn),
+        optionCEn: String(body.optionCEn || ''),
+        optionCHi: String(body.optionCHi || body.optionCEn || ''),
+        optionDEn: String(body.optionDEn || ''),
+        optionDHi: String(body.optionDHi || body.optionDEn || ''),
+        correctOption: correct as 'A' | 'B' | 'C' | 'D',
+        explanationEn: String(body.explanationEn || ''),
+        explanationHi: String(body.explanationHi || body.explanationEn || ''),
+        difficulty: body.difficulty === 'Medium' || body.difficulty === 'Hard' ? body.difficulty : 'Easy',
+        marks: Number(body.marks || 1),
+      };
+      store.customQuestions = [...(store.customQuestions || []).filter((q) => q.questionId !== qid), item];
+      store.deletedQuestionIds = (store.deletedQuestionIds || []).filter((id) => id !== qid);
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'QuestionBank', 'QuestionID', qid, [
+        item.questionId, item.category, item.questionEn, item.questionHi,
+        item.optionAEn, item.optionAHi, item.optionBEn, item.optionBHi,
+        item.optionCEn, item.optionCHi, item.optionDEn, item.optionDHi,
+        item.correctOption, item.explanationEn, item.explanationHi, item.difficulty, item.marks, 'ACTIVE',
+      ]);
+      return { questionId: qid } as T;
+    }
+    if (method === 'POST' && pathname === '/api/admin/questions/bulk-csv') {
+      const csvText = String(body.csvText || '').trim();
+      const targetEventId = typeof body.eventId === 'string' ? body.eventId.trim() : '';
+      const assignToEvent = Boolean(body.assignToEvent && targetEventId);
+      if (!csvText) httpError(400, 'CSV content is empty.');
+      const { rows, skipped } = parseQuestionsCsv(csvText);
+      if (rows.length === 0) {
+        httpError(400, 'No valid question rows found. Ensure columns include Question, Options A–D, and CorrectOption (A/B/C/D).');
+      }
+      const deletedSet = new Set(store.deletedQuestionIds || []);
+      const map = new Map((store.customQuestions || []).map((q) => [q.questionId, q]));
+      const importedIds: string[] = [];
+      for (const q of rows) {
+        map.set(q.questionId, q);
+        deletedSet.delete(q.questionId);
+        importedIds.push(q.questionId);
+      }
+      store.customQuestions = Array.from(map.values());
+      store.deletedQuestionIds = Array.from(deletedSet);
+
+      let assignedCount = 0;
+      if (assignToEvent) {
+        const ev = store.events.find((e) => e.event_id === targetEventId);
+        if (ev) {
+          const existing = store.eventQuestions[targetEventId] || [];
+          const merged = Array.from(new Set([...existing, ...importedIds]));
+          store.eventQuestions[targetEventId] = merged;
+          ev.total_questions = Math.max(1, merged.length);
+          assignedCount = importedIds.length;
+        }
+      }
+      saveStore(store);
+      await Promise.all(
+        rows.slice(0, 25).map((q) =>
+          mirrorStaticRowToGasAsync(store, 'QuestionBank', 'QuestionID', q.questionId, [
+            q.questionId, q.category, q.questionEn, q.questionHi,
+            q.optionAEn, q.optionAHi, q.optionBEn, q.optionBHi,
+            q.optionCEn, q.optionCHi, q.optionDEn, q.optionDHi,
+            q.correctOption, q.explanationEn, q.explanationHi, q.difficulty, q.marks, 'ACTIVE',
+          ])
+        )
+      );
+      return { ok: true, imported: importedIds.length, skipped, assignedCount, questionIds: importedIds } as T;
+    }
+    const qItemMatch = pathname.match(/^\/api\/admin\/questions\/([^/]+)$/);
+    if (method === 'PUT' && qItemMatch) {
+      const qid = decodeURIComponent(qItemMatch[1]);
+      const correct = String(body.correctOption || '').toUpperCase();
+      if (!body.questionEn || !body.optionAEn || !body.optionBEn || !['A', 'B', 'C', 'D'].includes(correct)) {
+        httpError(400, 'Question text, options, and valid correct option (A–D) are required.');
+      }
+      const item: SeedQuestion = {
+        questionId: qid,
+        category: String(body.category || 'Computer Fundamentals'),
+        questionEn: String(body.questionEn),
+        questionHi: String(body.questionHi || body.questionEn),
+        optionAEn: String(body.optionAEn),
+        optionAHi: String(body.optionAHi || body.optionAEn),
+        optionBEn: String(body.optionBEn),
+        optionBHi: String(body.optionBHi || body.optionBEn),
+        optionCEn: String(body.optionCEn || ''),
+        optionCHi: String(body.optionCHi || body.optionCEn || ''),
+        optionDEn: String(body.optionDEn || ''),
+        optionDHi: String(body.optionDHi || body.optionDEn || ''),
+        correctOption: correct as 'A' | 'B' | 'C' | 'D',
+        explanationEn: String(body.explanationEn || ''),
+        explanationHi: String(body.explanationHi || body.explanationEn || ''),
+        difficulty: body.difficulty === 'Medium' || body.difficulty === 'Hard' ? body.difficulty : 'Easy',
+        marks: Number(body.marks || 1),
+      };
+      store.customQuestions = [...(store.customQuestions || []).filter((q) => q.questionId !== qid), item];
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'QuestionBank', 'QuestionID', qid, [
+        item.questionId, item.category, item.questionEn, item.questionHi,
+        item.optionAEn, item.optionAHi, item.optionBEn, item.optionBHi,
+        item.optionCEn, item.optionCHi, item.optionDEn, item.optionDHi,
+        item.correctOption, item.explanationEn, item.explanationHi, item.difficulty, item.marks, 'ACTIVE',
+      ]);
+      return { ok: true, questionId: qid } as T;
+    }
+    if (method === 'DELETE' && qItemMatch) {
+      const qid = decodeURIComponent(qItemMatch[1]);
+      store.deletedQuestionIds = Array.from(new Set([...(store.deletedQuestionIds || []), qid]));
+      store.customQuestions = (store.customQuestions || []).filter((q) => q.questionId !== qid);
+      for (const evId of Object.keys(store.eventQuestions)) {
+        store.eventQuestions[evId] = store.eventQuestions[evId].filter((id) => id !== qid);
+      }
+      saveStore(store);
+      await mirrorStaticDeleteToGasAsync(store, 'QuestionBank', 'QuestionID', qid);
+      return { ok: true } as T;
+    }
+    const evQMatch = pathname.match(/^\/api\/admin\/events\/([^/]+)\/questions$/);
+    if (method === 'PUT' && evQMatch) {
+      const evId = decodeURIComponent(evQMatch[1]);
+      const qIds = Array.isArray(body.questionIds) ? body.questionIds.map(String) : [];
+      store.eventQuestions[evId] = qIds;
+      const ev = store.events.find((e) => e.event_id === evId);
+      if (ev) ev.total_questions = Math.max(1, qIds.length);
+      saveStore(store);
+      return { ok: true, count: qIds.length } as T;
     }
 
     if (method === 'GET' && pathname === '/api/admin/results') {
+      await pullAllStaticGas(store).catch(() => {});
       const evId = params.get('eventId') || '';
       const rows = store.submissions
         .filter((s) => !evId || s.event_id === evId)
         .map((s) => {
           const st = store.students.find((x) => x.student_id === s.student_id);
-          return { ...s, full_name: st?.full_name || 'Student', mobile_number: st?.mobile_number || '' };
+          return {
+            ...s,
+            full_name: st?.full_name || 'Student',
+            mobile_number: st?.mobile_number || '',
+            institution: st?.institution || '',
+            course: st?.course || '',
+          };
         });
       return { results: rows } as T;
     }
+    const resDelMatch = pathname.match(/^\/api\/admin\/results\/([^/]+)$/);
+    if (method === 'DELETE' && resDelMatch) {
+      const subId = decodeURIComponent(resDelMatch[1]);
+      const sub = store.submissions.find((s) => s.submission_id === subId);
+      if (sub) {
+        store.submissions = store.submissions.filter((s) => s.submission_id !== subId);
+        delete store.attempts[`${sub.event_id}:${sub.student_id}`];
+        recomputeRanks(store, sub.event_id);
+        saveStore(store);
+        await mirrorStaticDeleteToGasAsync(store, 'QuizSubmissions', 'SubmissionID', subId);
+      }
+      return { ok: true } as T;
+    }
 
     if (method === 'GET' && pathname === '/api/admin/certificates') {
+      await pullAllStaticGas(store).catch(() => {});
       const evId = params.get('eventId') || '';
       return {
-        certificates: store.certificates.filter((c) => !evId || c.event_id === evId),
+        certificates: store.certificates
+          .filter((c) => !evId || c.event_id === evId)
+          .map((c) => {
+            const ev = store.events.find((e) => e.event_id === c.event_id);
+            return {
+              ...c,
+              event_name: ev?.event_name || c.event_id,
+              institution_name: ev?.institution_name || store.settings.instituteName,
+            };
+          }),
       } as T;
+    }
+    if (method === 'POST' && pathname === '/api/admin/certificates/issue') {
+      const studentId = String(body.studentId || '').trim();
+      const student = store.students.find((s) => s.student_id === studentId);
+      if (!student) httpError(404, 'Student not found.');
+      const evId = String(body.eventId || student.event_id);
+      const evCode = (evId.split('-')[1] || 'WS').slice(0, 6);
+      const cid = `MECI-${evCode}-${new Date().getFullYear()}-${String(store.certificates.length + 1).padStart(4, '0')}${randomCode(3)}`;
+      const cert: CertificateRecord = {
+        certificate_id: cid,
+        student_id: studentId,
+        event_id: evId,
+        student_name: student.full_name,
+        certificate_type: String(body.certificateType || 'Certificate of Participation'),
+        issue_date: dateOffset(0),
+        verification_token: `ghv_${cid.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+        download_request_count: 0,
+        last_download_request: '',
+        certificate_status: 'VALID',
+      };
+      store.certificates.push(cert);
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'Certificates', 'CertificateID', cid, [
+        cert.certificate_id, cert.student_id, cert.event_id, cert.student_name, cert.certificate_type,
+        cert.issue_date, cert.verification_token, '', 0, '', 'VALID',
+      ]);
+      return { certificate: cert } as T;
+    }
+    if (method === 'POST' && pathname === '/api/admin/certificates/bulk-issue') {
+      const eventId = String(body.eventId || '').trim();
+      const mode = body.mode === 'ALL_REGISTERED' ? 'ALL_REGISTERED' : 'SUBMITTED';
+      if (!eventId) httpError(400, 'Event ID is required.');
+      const ev = store.events.find((e) => e.event_id === eventId);
+      if (!ev) httpError(404, 'Workshop event not found.');
+
+      const subByStudent = new Map(
+        store.submissions
+          .filter((s) => s.event_id === eventId)
+          .map((s) => [s.student_id, s])
+      );
+      const eventStudents = store.students.filter((s) => s.event_id === eventId);
+      const targets =
+        mode === 'ALL_REGISTERED'
+          ? eventStudents
+          : eventStudents.filter((s) => subByStudent.has(s.student_id));
+
+      if (targets.length === 0) {
+        return { ok: true, issuedCount: 0, skippedCount: 0, totalParticipants: 0 } as T;
+      }
+
+      const existingSet = new Set(
+        store.certificates
+          .filter((c) => c.event_id === eventId)
+          .map((c) => `${c.student_id}::${c.certificate_type}`)
+      );
+
+      const evCode = (eventId.split('-')[1] || 'WS').slice(0, 6);
+      const year = new Date().getFullYear();
+      const excellenceThreshold = Number(ev.excellence_threshold ?? 80);
+      const newlyIssued: CertificateRecord[] = [];
+      let skippedCount = 0;
+
+      for (const st of targets) {
+        const sub = subByStudent.get(st.student_id);
+        const typesToEnsure: string[] = ['Certificate of Participation'];
+        if (sub && Number(sub.percentage) >= excellenceThreshold) {
+          typesToEnsure.push('Certificate of Excellence');
+        }
+        if (sub && sub.rank_num !== null && Number(sub.rank_num) > 0 && Number(sub.rank_num) <= 3) {
+          typesToEnsure.push('Certificate of Achievement');
+        }
+
+        let issuedForStudent = false;
+        for (const certType of typesToEnsure) {
+          const key = `${st.student_id}::${certType}`;
+          if (existingSet.has(key)) continue;
+          const cid = `MECI-${evCode}-${year}-${String(store.certificates.length + 1).padStart(4, '0')}${randomCode(3)}`;
+          const cert: CertificateRecord = {
+            certificate_id: cid,
+            student_id: st.student_id,
+            event_id: eventId,
+            student_name: st.full_name,
+            certificate_type: certType,
+            issue_date: dateOffset(0),
+            verification_token: `ghv_${cid.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+            download_request_count: 0,
+            last_download_request: '',
+            certificate_status: 'VALID',
+          };
+          store.certificates.push(cert);
+          existingSet.add(key);
+          newlyIssued.push(cert);
+          issuedForStudent = true;
+        }
+        if (!issuedForStudent) skippedCount++;
+      }
+
+      if (newlyIssued.length > 0) {
+        saveStore(store);
+        await Promise.all(
+          newlyIssued.map((cert) =>
+            mirrorStaticRowToGasAsync(store, 'Certificates', 'CertificateID', cert.certificate_id, [
+              cert.certificate_id, cert.student_id, cert.event_id, cert.student_name, cert.certificate_type,
+              cert.issue_date, cert.verification_token, '', 0, '', 'VALID',
+            ])
+          )
+        );
+      }
+
+      return {
+        ok: true,
+        issuedCount: newlyIssued.length,
+        skippedCount,
+        totalParticipants: targets.length,
+      } as T;
+    }
+    const certMatch = pathname.match(/^\/api\/admin\/certificates\/([^/]+)$/);
+    if (method === 'PATCH' && certMatch) {
+      const cid = decodeURIComponent(certMatch[1]);
+      const c = store.certificates.find((x) => x.certificate_id === cid);
+      if (!c) httpError(404, 'Certificate not found.');
+      if (body.studentName !== undefined) c.student_name = String(body.studentName).trim();
+      if (body.certificateType !== undefined) c.certificate_type = String(body.certificateType).trim();
+      if (body.status === 'REVOKED' || body.status === 'VALID') c.certificate_status = body.status;
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'Certificates', 'CertificateID', cid, [
+        c.certificate_id, c.student_id, c.event_id, c.student_name, c.certificate_type,
+        c.issue_date, c.verification_token, '', c.download_request_count || 0, c.last_download_request || '', c.certificate_status,
+      ]);
+      return { ok: true } as T;
+    }
+    if (method === 'DELETE' && certMatch) {
+      const cid = decodeURIComponent(certMatch[1]);
+      store.certificates = store.certificates.filter((x) => x.certificate_id !== cid);
+      saveStore(store);
+      await mirrorStaticDeleteToGasAsync(store, 'Certificates', 'CertificateID', cid);
+      return { ok: true } as T;
     }
 
     const certStatusMatch = pathname.match(/^\/api\/admin\/certificates\/([^/]+)\/status$/);
@@ -1887,12 +2520,17 @@ export async function handleStaticApiRequest<T>(
       if (c) {
         c.certificate_status = body.status === 'REVOKED' ? 'REVOKED' : 'VALID';
         saveStore(store);
+        await mirrorStaticRowToGasAsync(store, 'Certificates', 'CertificateID', cid, [
+          c.certificate_id, c.student_id, c.event_id, c.student_name, c.certificate_type,
+          c.issue_date, c.verification_token, '', c.download_request_count || 0, c.last_download_request || '', c.certificate_status,
+        ]);
       }
       return { ok: true } as T;
     }
 
     const pollsMatch = pathname.match(/^\/api\/admin\/polls\/([^/]+)$/);
     if (method === 'GET' && pollsMatch) {
+      await pullAllStaticGas(store).catch(() => {});
       const evId = decodeURIComponent(pollsMatch[1]);
       return {
         polls: store.polls
@@ -1900,16 +2538,124 @@ export async function handleStaticApiRequest<T>(
           .map((p) => ({
             ...p,
             options_json: JSON.stringify(p.options),
+            options: p.options.map((label) => ({
+              label,
+              count: Object.values(p.votes).filter((v) => v === label).length,
+            })),
             totalVotes: Object.keys(p.votes).length,
           })),
       } as T;
     }
+    if (method === 'POST' && pathname === '/api/admin/polls') {
+      const evId = String(body.eventId || store.defaultEventId);
+      const q = String(body.question || '').trim();
+      const opts = Array.isArray(body.options) ? body.options.map(String).filter(Boolean) : [];
+      if (!evId || !q || opts.length < 2) httpError(400, 'Event, poll question, and at least 2 options are required.');
+      store.polls.forEach((p) => { if (p.event_id === evId) p.status = 'CLOSED'; });
+      const pollId = `POLL-${Date.now()}`;
+      const newPoll: StaticPoll = {
+        poll_id: pollId,
+        event_id: evId,
+        poll_question: q,
+        options: opts,
+        status: 'OPEN',
+        start_time: istNow(),
+        votes: {},
+      };
+      store.polls.unshift(newPoll);
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'LivePolls', 'PollID', pollId, [
+        pollId, evId, q, opts.join(' | '), 'OPEN', newPoll.start_time, '',
+      ]);
+      return { pollId } as T;
+    }
+    const pollCloseMatch = pathname.match(/^\/api\/admin\/polls\/([^/]+)\/close$/);
+    if (method === 'POST' && pollCloseMatch) {
+      const pollId = decodeURIComponent(pollCloseMatch[1]);
+      const p = store.polls.find((x) => x.poll_id === pollId);
+      if (p) {
+        p.status = 'CLOSED';
+        saveStore(store);
+        await mirrorStaticRowToGasAsync(store, 'LivePolls', 'PollID', pollId, [
+          p.poll_id, p.event_id, p.poll_question, p.options.join(' | '), 'CLOSED', p.start_time, istNow(),
+        ]);
+      }
+      return { ok: true } as T;
+    }
+    if (method === 'DELETE' && pollsMatch) {
+      const pollId = decodeURIComponent(pollsMatch[1]);
+      store.polls = store.polls.filter((x) => x.poll_id !== pollId);
+      saveStore(store);
+      await mirrorStaticDeleteToGasAsync(store, 'LivePolls', 'PollID', pollId);
+      return { ok: true } as T;
+    }
 
     if (method === 'GET' && pathname === '/api/admin/leads') {
+      await pullAllStaticGas(store).catch(() => {});
       return { leads: store.leads } as T;
+    }
+    if (method === 'POST' && pathname === '/api/admin/leads') {
+      const studentName = String(body.studentName || '').trim();
+      const mobile = normalizeIndianMobile(body.mobile);
+      if (!studentName || !mobile) httpError(400, 'Valid name and 10-digit Indian mobile number are required.');
+      const leadId = `LEAD-${Date.now()}-${randomCode(2)}`;
+      const leadRec: StaticLead = {
+        lead_id: leadId,
+        student_id: String(body.studentId || ''),
+        event_id: String(body.eventId || ''),
+        student_name: studentName,
+        mobile,
+        interested_course: String(body.interestedCourse || 'ADCA'),
+        demo_class_date: String(body.demoClassDate || ''),
+        consent_status: 'MANUAL_ADMIN',
+        lead_status: String(body.leadStatus || 'NEW'),
+        follow_up_date: String(body.followUpDate || ''),
+        remarks: String(body.remarks || ''),
+        created_at: istNow(),
+      };
+      store.leads.unshift(leadRec);
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'AdmissionLeads', 'LeadID', leadId, [
+        leadRec.lead_id, leadRec.student_id, leadRec.event_id, leadRec.student_name, leadRec.mobile,
+        leadRec.interested_course, leadRec.demo_class_date, leadRec.consent_status, leadRec.lead_status,
+        leadRec.follow_up_date, leadRec.remarks,
+      ]);
+      return { leadId } as T;
+    }
+    const leadMatch = pathname.match(/^\/api\/admin\/leads\/([^/]+)$/);
+    if (method === 'PATCH' && leadMatch) {
+      const lid = decodeURIComponent(leadMatch[1]);
+      const lead = store.leads.find((l) => l.lead_id === lid);
+      if (!lead) httpError(404, 'Lead not found.');
+      if (body.studentName !== undefined) lead.student_name = String(body.studentName).trim();
+      if (body.mobile !== undefined && String(body.mobile).trim()) {
+        const mob = normalizeIndianMobile(body.mobile);
+        if (!mob) httpError(400, 'Invalid 10-digit Indian mobile number.');
+        lead.mobile = mob;
+      }
+      if (body.interestedCourse !== undefined) lead.interested_course = String(body.interestedCourse);
+      if (body.demoClassDate !== undefined) lead.demo_class_date = String(body.demoClassDate);
+      if (body.leadStatus !== undefined) lead.lead_status = String(body.leadStatus);
+      if (body.followUpDate !== undefined) lead.follow_up_date = String(body.followUpDate);
+      if (body.remarks !== undefined) lead.remarks = String(body.remarks);
+      saveStore(store);
+      await mirrorStaticRowToGasAsync(store, 'AdmissionLeads', 'LeadID', lid, [
+        lead.lead_id, lead.student_id, lead.event_id, lead.student_name, lead.mobile,
+        lead.interested_course, lead.demo_class_date, lead.consent_status, lead.lead_status,
+        lead.follow_up_date, lead.remarks,
+      ]);
+      return { ok: true } as T;
+    }
+    if (method === 'DELETE' && leadMatch) {
+      const lid = decodeURIComponent(leadMatch[1]);
+      store.leads = store.leads.filter((l) => l.lead_id !== lid);
+      saveStore(store);
+      await mirrorStaticDeleteToGasAsync(store, 'AdmissionLeads', 'LeadID', lid);
+      return { ok: true } as T;
     }
 
     if (method === 'GET' && pathname === '/api/admin/analytics/charts') {
+      await pullAllStaticGas(store).catch(() => {});
       const subs = store.submissions;
       const dist = [0, 0, 0, 0, 0];
       subs.forEach((s) => {

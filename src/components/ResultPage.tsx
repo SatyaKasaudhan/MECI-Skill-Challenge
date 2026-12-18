@@ -9,7 +9,11 @@ import {
   MapPin,
   MessageCircle,
   Phone,
+  QrCode,
+  Share2,
   Trophy,
+  Vibrate,
+  VibrateOff,
   Volume2,
   VolumeX,
   XCircle,
@@ -19,11 +23,18 @@ import { COURSES_LIST, t } from '../i18n';
 import { apiRequest, safeHttpUrl } from '../utils/api';
 import { buildAppHref } from '../utils/routing';
 import { generateCertificatePdf } from '../utils/certificatePdf';
+import {
+  buildWhatsAppScoreUrl,
+  GeneratedScoreBadge,
+  generateScoreBadgePng,
+} from '../utils/scoreBadgeCard';
 import { BrandLogo } from './BrandLogo';
 import {
   playCelebrationFanfare,
   playCorrectAnswer,
   playOptionSelect,
+  triggerHaptic,
+  useHapticEnabled,
   useSoundEnabled,
 } from '../utils/soundHaptics';
 
@@ -110,6 +121,9 @@ export function ResultPage({
   const [leadError, setLeadError] = useState('');
   const [leadSubmitting, setLeadSubmitting] = useState(false);
   const [soundEnabled, setSoundEnabled] = useSoundEnabled();
+  const [hapticEnabled, setHapticEnabled] = useHapticEnabled();
+  const [scoreBadge, setScoreBadge] = useState<GeneratedScoreBadge | null>(null);
+  const [badgeLoading, setBadgeLoading] = useState(false);
   const celebratedSubRef = useRef('');
 
   useEffect(() => {
@@ -133,6 +147,51 @@ export function ResultPage({
       }
     })();
   }, [studentToken]);
+
+  // Generate downloadable QR Score Card & WhatsApp Badge PNG
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    const primaryCert =
+      data.certificates.find((c) => c.certificate_status === 'VALID') || data.certificates[0];
+
+    setBadgeLoading(true);
+    generateScoreBadgePng({
+      studentId: data.student.studentId,
+      studentName: data.student.fullName,
+      eventId: data.event.eventId,
+      eventName: data.event.eventName,
+      institutionName: data.event.institutionName,
+      eventDate: data.event.eventDate,
+      instituteName: data.settings.instituteName,
+      location: data.settings.location,
+      logoUrl: data.settings.logoDataUrl || undefined,
+      obtainedMarks: data.submission.obtained_marks,
+      totalMarks: data.submission.total_marks,
+      percentage: data.submission.percentage,
+      correct: data.submission.correct,
+      totalQuestions: data.submission.total_questions,
+      timeTakenSeconds: data.submission.time_taken_seconds,
+      rankDisplay: data.submission.rankDisplay,
+      performance: data.submission.performance,
+      certificateId: primaryCert?.certificate_id,
+      verificationToken: primaryCert?.verification_token,
+      gasWebhookUrl: data.settings.gasWebhookUrl,
+    })
+      .then((badge) => {
+        if (active) setScoreBadge(badge);
+      })
+      .catch(() => {
+        // fallback gracefully if canvas image cannot render
+      })
+      .finally(() => {
+        if (active) setBadgeLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [data]);
 
   const handleDownloadCertificate = async (cert: CertificateRecord) => {
     if (!data) return;
@@ -170,6 +229,7 @@ export function ResultPage({
         signatureUrl: data.settings.signatureDataUrl || undefined,
         sealUrl: data.settings.sealDataUrl || undefined,
         rankLabel,
+        gasWebhookUrl: data.settings.gasWebhookUrl,
       });
 
       // Accurate messaging: never claim file was saved to device storage since browsers only expose download request
@@ -292,19 +352,32 @@ export function ResultPage({
               }}
               aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
               title={soundEnabled ? 'Sound Effects: ON' : 'Sound Effects: OFF'}
-              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
+              className="min-h-[40px] min-w-[40px] px-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors"
             >
               {soundEnabled ? <Volume2 className="w-4 h-4 text-[#DC2626]" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
             </button>
             <button
+              type="button"
+              onClick={() => {
+                const next = !hapticEnabled;
+                setHapticEnabled(next);
+                if (next) triggerHaptic(22, true);
+              }}
+              aria-label={hapticEnabled ? 'Disable haptic vibration' : 'Enable haptic vibration'}
+              title={hapticEnabled ? 'Haptic Vibration: ON' : 'Haptic Vibration: OFF'}
+              className="min-h-[40px] min-w-[40px] px-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors"
+            >
+              {hapticEnabled ? <Vibrate className="w-4 h-4 text-[#DC2626]" /> : <VibrateOff className="w-4 h-4 text-slate-400" />}
+            </button>
+            <button
               onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-zinc-700 min-h-[40px] hover:border-[#DC2626] transition-colors"
             >
               {lang === 'en' ? 'हिंदी' : 'English'}
             </button>
             <button
               onClick={onBackToDashboard}
-              className="px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[36px] hover:border-[#DC2626] transition-colors"
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-zinc-700 min-h-[40px] hover:border-[#DC2626] transition-colors"
             >
               Dashboard
             </button>
@@ -408,7 +481,7 @@ export function ResultPage({
               <div className="flex flex-wrap gap-2.5 pt-1">
                 <button
                   onClick={openLeaderboard}
-                  className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[42px]"
+                  className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[44px] hover:border-[#DC2626] transition-colors"
                 >
                   <Trophy className="w-4 h-4 text-[#D4AF37]" />
                   <span>{t(lang, 'viewLeaderboard')}</span>
@@ -416,14 +489,14 @@ export function ResultPage({
                 {event.reviewReleased && (
                   <button
                     onClick={() => setShowReview((p) => !p)}
-                    className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold min-h-[42px]"
+                    className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-xl text-xs sm:text-sm font-semibold min-h-[44px] hover:border-[#DC2626] transition-colors"
                   >
                     {showReview ? 'Hide Answer Review' : t(lang, 'reviewAnswers')}
                   </button>
                 )}
                 <a
                   href="#learning-journey"
-                  className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[42px]"
+                  className="px-4 py-2.5 border border-slate-300 dark:border-zinc-700 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 min-h-[44px] hover:border-[#DC2626] transition-colors"
                 >
                   <GraduationCap className="w-4 h-4 text-[#DC2626]" />
                   <span>{t(lang, 'exploreCourses')}</span>
@@ -432,6 +505,152 @@ export function ResultPage({
             </div>
           </div>
         </motion.section>
+
+        {/* One-Tap WhatsApp Score Card & QR Badge */}
+        {(() => {
+          const primaryCert =
+            certificates.find((c) => c.certificate_status === 'VALID') || certificates[0];
+          const waShareHref = buildWhatsAppScoreUrl({
+            studentId: student.studentId,
+            studentName: student.fullName,
+            eventId: event.eventId,
+            eventName: event.eventName,
+            institutionName: event.institutionName,
+            eventDate: event.eventDate,
+            instituteName: settings.instituteName,
+            location: settings.location,
+            obtainedMarks: submission.obtained_marks,
+            totalMarks: submission.total_marks,
+            percentage: submission.percentage,
+            correct: submission.correct,
+            totalQuestions: submission.total_questions,
+            timeTakenSeconds: submission.time_taken_seconds,
+            rankDisplay: submission.rankDisplay,
+            performance: submission.performance,
+            certificateId: primaryCert?.certificate_id,
+            verificationToken: primaryCert?.verification_token,
+            gasWebhookUrl: settings.gasWebhookUrl,
+          });
+          const canNativeFileShare =
+            typeof navigator !== 'undefined' &&
+            typeof navigator.share === 'function' &&
+            Boolean(scoreBadge?.blob);
+
+          const handleDownloadScoreBadge = () => {
+            if (!scoreBadge) return;
+            triggerHaptic(18);
+            const a = document.createElement('a');
+            a.href = scoreBadge.dataUrl;
+            a.download = scoreBadge.fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            playOptionSelect();
+          };
+
+          const handleNativeShareBadge = async () => {
+            if (!scoreBadge?.blob || typeof navigator.share !== 'function') return;
+            triggerHaptic(18);
+            try {
+              const file = new File([scoreBadge.blob], scoreBadge.fileName, { type: 'image/png' });
+              const shareData: ShareData = {
+                title: `${student.fullName} — ${settings.instituteName} Quiz Score Card`,
+                text: `I scored ${submission.percentage}% (${submission.obtained_marks}/${submission.total_marks}) in ${event.eventName}!`,
+                files: navigator.canShare?.({ files: [file] }) ? [file] : undefined,
+                url: scoreBadge.targetUrl,
+              };
+              await navigator.share(shareData);
+            } catch {
+              // User cancelled native share sheet
+            }
+          };
+
+          return (
+            <motion.section
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.42, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+              className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 shadow-sm"
+            >
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                <div className="lg:col-span-4 flex justify-center">
+                  {scoreBadge ? (
+                    <img
+                      src={scoreBadge.dataUrl}
+                      alt={`${student.fullName} QR Score Card`}
+                      className="w-full max-w-[260px] aspect-square rounded-2xl border border-slate-200 dark:border-zinc-700 shadow-md object-cover"
+                    />
+                  ) : (
+                    <div className="w-full max-w-[260px] aspect-square rounded-2xl border border-slate-200 dark:border-zinc-800 bg-slate-950 text-white flex flex-col items-center justify-center gap-2 p-4 text-center">
+                      <QrCode className="w-10 h-10 text-[#D4AF37]" />
+                      <p className="text-xs text-zinc-400">
+                        {badgeLoading ? 'Rendering QR Score Badge...' : 'QR Score Card Ready'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="lg:col-span-8 space-y-4">
+                  <div>
+                    <p className="text-xs font-bold text-[#DC2626] uppercase tracking-wide">
+                      {lang === 'hi' ? 'अपनी उपलब्धि साझा करें' : 'Share Your Achievement'}
+                    </p>
+                    <h2 className="text-xl sm:text-2xl font-extrabold mt-1">
+                      {lang === 'hi'
+                        ? 'वन-टैप WhatsApp स्कोर कार्ड और QR बैज'
+                        : 'One-Tap WhatsApp Score Card & QR Badge'}
+                    </h2>
+                    <p className="text-sm text-slate-600 dark:text-zinc-400 mt-1 leading-relaxed">
+                      {lang === 'hi'
+                        ? 'अपना सत्यापित QR स्कोर बैज PNG डाउनलोड करें या एक क्लिक में अपना परिणाम और सत्यापन लिंक WhatsApp पर भेजें।'
+                        : 'Download your scannable QR score badge PNG or share your official score and verification link directly on WhatsApp.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3 pt-1">
+                    <motion.a
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.98 }}
+                      href={waShareHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => triggerHaptic(18)}
+                      className="px-5 py-3 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold rounded-xl inline-flex items-center justify-center gap-2 min-h-[48px] transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>{lang === 'hi' ? 'WhatsApp पर शेयर करें' : 'Share Score on WhatsApp'}</span>
+                    </motion.a>
+
+                    <motion.button
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.98 }}
+                      type="button"
+                      disabled={!scoreBadge}
+                      onClick={handleDownloadScoreBadge}
+                      className="px-5 py-3 bg-[#101014] dark:bg-white text-white dark:text-[#101014] disabled:opacity-40 text-sm font-bold rounded-xl inline-flex items-center justify-center gap-2 min-h-[48px] transition-colors whitespace-nowrap"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>{lang === 'hi' ? 'QR स्कोर बैज डाउनलोड (PNG)' : 'Download QR Badge (PNG)'}</span>
+                    </motion.button>
+
+                    {canNativeFileShare && (
+                      <motion.button
+                        whileHover={{ scale: 1.02 }}
+                        whileTap={{ scale: 0.98 }}
+                        type="button"
+                        onClick={handleNativeShareBadge}
+                        className="px-4 py-3 border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] text-sm font-semibold rounded-xl inline-flex items-center justify-center gap-2 min-h-[48px] transition-colors whitespace-nowrap"
+                      >
+                        <Share2 className="w-4 h-4 text-[#DC2626]" />
+                        <span>{lang === 'hi' ? 'बैज इमेज शेयर करें' : 'Share Card Image'}</span>
+                      </motion.button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </motion.section>
+          );
+        })()}
 
         {/* Certificates Download Section (Never gated by marketing/admission enquiry!) */}
         <motion.section

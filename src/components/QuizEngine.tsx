@@ -7,6 +7,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Vibrate,
+  VibrateOff,
   Volume2,
   VolumeX,
   WifiOff,
@@ -19,6 +21,7 @@ import {
   playQuestionSubmit,
   playQuizSubmitted,
   triggerHaptic,
+  useHapticEnabled,
   useSoundEnabled,
 } from '../utils/soundHaptics';
 
@@ -65,6 +68,7 @@ export function QuizEngine({
   const [offlineNotice, setOfflineNotice] = useState(false);
   const [error, setError] = useState('');
   const [soundEnabled, setSoundEnabled] = useSoundEnabled();
+  const [hapticEnabled, setHapticEnabled] = useHapticEnabled();
 
   const clockOffsetRef = useRef(0);
   const idempotencyKeyRef = useRef(`sub-${eventId}-${studentId}-${Date.now()}`);
@@ -309,14 +313,30 @@ export function QuizEngine({
               }}
               aria-label={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
               title={soundEnabled ? 'Sound Effects: ON' : 'Sound Effects: OFF'}
-              className="p-2 rounded-md border border-slate-300 dark:border-zinc-700 min-h-[34px] hover:border-[#DC2626] transition-colors"
+              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap"
             >
               {soundEnabled ? <Volume2 className="w-4 h-4 text-[#DC2626]" /> : <VolumeX className="w-4 h-4 text-slate-400" />}
+              <span className="hidden md:inline">{soundEnabled ? 'Audio' : 'Muted'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !hapticEnabled;
+                setHapticEnabled(next);
+                if (next) triggerHaptic(22, true);
+              }}
+              aria-label={hapticEnabled ? 'Disable haptic vibration' : 'Enable haptic vibration'}
+              title={hapticEnabled ? 'Haptic Vibration: ON' : 'Haptic Vibration: OFF'}
+              className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] inline-flex items-center justify-center gap-1.5 text-xs font-semibold transition-colors whitespace-nowrap"
+            >
+              {hapticEnabled ? <Vibrate className="w-4 h-4 text-[#DC2626]" /> : <VibrateOff className="w-4 h-4 text-slate-400" />}
+              <span className="hidden md:inline">{hapticEnabled ? 'Haptics' : 'No Vib'}</span>
             </button>
 
             <button
               onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-              className="px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-300 dark:border-zinc-700 min-h-[34px] whitespace-nowrap hover:border-[#DC2626] transition-colors"
+              className="px-3 min-h-[44px] text-xs font-semibold rounded-xl border border-slate-300 dark:border-zinc-700 whitespace-nowrap hover:border-[#DC2626] transition-colors"
             >
               {lang === 'en' ? 'हिंदी' : 'EN'}
             </button>
@@ -328,7 +348,7 @@ export function QuizEngine({
                 triggerHaptic(12);
                 setShowConfirm(true);
               }}
-              className="px-3.5 py-1.5 bg-[#DC2626] hover:bg-red-700 text-white text-xs sm:text-sm font-bold rounded-lg whitespace-nowrap min-h-[36px] transition-colors"
+              className="px-3.5 sm:px-4 bg-[#DC2626] hover:bg-red-700 text-white text-xs sm:text-sm font-bold rounded-xl whitespace-nowrap min-h-[44px] transition-colors"
             >
               {t(lang, 'submitQuiz')}
             </motion.button>
@@ -398,7 +418,7 @@ export function QuizEngine({
                     </p>
                   </div>
 
-                  <div className="space-y-3">
+                  <div className="space-y-3.5">
                     {currentQ.options.map((opt, idx) => {
                       const displayLetter = ['A', 'B', 'C', 'D'][idx] || opt.key;
                       const isSelected = answers[currentQ.questionId] === opt.key;
@@ -406,34 +426,40 @@ export function QuizEngine({
                         <motion.button
                           key={opt.key}
                           whileHover={{ x: 2 }}
-                          whileTap={{ scale: 0.99 }}
+                          whileTap={{ scale: 0.985 }}
                           type="button"
                           onClick={() => selectOption(opt.key)}
-                          className={`w-full p-4 rounded-xl border text-left transition-colors flex items-start gap-3.5 min-h-[56px] ${
+                          aria-pressed={isSelected}
+                          className={`w-full p-4 sm:p-5 rounded-2xl border-2 text-left transition-colors flex items-center justify-between gap-3.5 min-h-[68px] sm:min-h-[72px] touch-manipulation ${
                             isSelected
-                              ? 'border-[#DC2626] bg-red-50/80 dark:bg-red-950/40 text-[#101014] dark:text-white'
-                              : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400 bg-slate-50/50 dark:bg-[#131318]'
+                              ? 'border-[#DC2626] bg-red-50/90 dark:bg-red-950/40 text-[#101014] dark:text-white shadow-xs'
+                              : 'border-slate-200 dark:border-zinc-700 hover:border-slate-400 bg-slate-50/60 dark:bg-[#131318]'
                           }`}
                         >
-                          <span
-                            className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
-                              isSelected
-                                ? 'bg-[#DC2626] text-white'
-                                : 'bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300'
-                            }`}
-                          >
-                            {displayLetter}
-                          </span>
-                          <div className="space-y-0.5">
-                            <p className="text-sm sm:text-base font-semibold leading-snug">
-                              {lang === 'hi' ? opt.hi : opt.en}
-                            </p>
-                            {opt.en !== opt.hi && (
-                              <p className="text-xs text-slate-500 dark:text-zinc-400">
-                                {lang === 'hi' ? opt.en : opt.hi}
+                          <div className="flex items-start gap-3.5 min-w-0">
+                            <span
+                              className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl font-mono text-sm font-extrabold flex items-center justify-center shrink-0 transition-colors ${
+                                isSelected
+                                  ? 'bg-[#DC2626] text-white'
+                                  : 'bg-white dark:bg-zinc-800 border border-slate-300 dark:border-zinc-700 text-slate-700 dark:text-zinc-300'
+                              }`}
+                            >
+                              {displayLetter}
+                            </span>
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="text-base font-semibold leading-snug">
+                                {lang === 'hi' ? opt.hi : opt.en}
                               </p>
-                            )}
+                              {opt.en !== opt.hi && (
+                                <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400">
+                                  {lang === 'hi' ? opt.en : opt.hi}
+                                </p>
+                              )}
+                            </div>
                           </div>
+                          {isSelected && (
+                            <CheckCircle2 className="w-5 h-5 text-[#DC2626] shrink-0" aria-hidden="true" />
+                          )}
                         </motion.button>
                       );
                     })}
@@ -441,12 +467,12 @@ export function QuizEngine({
                 </motion.div>
               </AnimatePresence>
 
-              {/* Navigation Controls */}
-              <div className="pt-4 border-t border-slate-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+              {/* Navigation Controls (48px+ mobile thumb-friendly bar) */}
+              <div className="pt-5 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={toggleMarkReview}
-                  className={`px-3.5 py-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 min-h-[42px] transition-colors ${
+                  className={`px-4 py-3 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 min-h-[48px] transition-colors touch-manipulation whitespace-nowrap ${
                     isMarked
                       ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
                       : 'border-slate-300 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:border-amber-500'
@@ -456,12 +482,15 @@ export function QuizEngine({
                   <span>{isMarked ? 'Marked for Review' : t(lang, 'markReview')}</span>
                 </button>
 
-                <div className="flex items-center gap-2.5">
+                <div className="grid grid-cols-2 sm:flex items-center gap-3">
                   <button
                     type="button"
                     disabled={currentIndex === 0}
-                    onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-                    className="px-4 py-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 disabled:opacity-40 text-sm font-semibold inline-flex items-center gap-1 min-h-[44px] hover:border-slate-500 transition-colors"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setCurrentIndex((i) => Math.max(0, i - 1));
+                    }}
+                    className="px-4 py-3 rounded-xl border border-slate-300 dark:border-zinc-700 disabled:opacity-40 text-sm font-semibold inline-flex items-center justify-center gap-1.5 min-h-[48px] hover:border-slate-500 transition-colors touch-manipulation whitespace-nowrap"
                   >
                     <ChevronLeft className="w-4 h-4" />
                     <span>{t(lang, 'previous')}</span>
@@ -473,7 +502,7 @@ export function QuizEngine({
                       whileTap={{ scale: 0.98 }}
                       type="button"
                       onClick={handleNextQuestion}
-                      className="px-5 py-2.5 rounded-lg bg-[#101014] dark:bg-white text-white dark:text-[#101014] text-sm font-bold inline-flex items-center gap-1 min-h-[44px]"
+                      className="px-5 py-3 rounded-xl bg-[#101014] dark:bg-white text-white dark:text-[#101014] text-sm font-bold inline-flex items-center justify-center gap-1.5 min-h-[48px] touch-manipulation whitespace-nowrap"
                     >
                       <span>{t(lang, 'next')}</span>
                       <ChevronRight className="w-4 h-4" />
@@ -487,7 +516,7 @@ export function QuizEngine({
                         if (currentQ && answers[currentQ.questionId]) playQuestionSubmit();
                         setShowConfirm(true);
                       }}
-                      className="px-5 py-2.5 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white text-sm font-bold inline-flex items-center gap-1.5 min-h-[44px]"
+                      className="px-5 py-3 rounded-xl bg-[#DC2626] hover:bg-red-700 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 min-h-[48px] touch-manipulation whitespace-nowrap"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>{t(lang, 'submitQuiz')}</span>
@@ -501,7 +530,7 @@ export function QuizEngine({
           {/* Question Palette Sidebar */}
           <aside className="lg:col-span-4 bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-2xl p-5 shadow-sm space-y-4">
             <h2 className="text-sm font-bold">{t(lang, 'questionPalette')}</h2>
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-5 gap-2.5">
               {payload.questions.map((q, idx) => {
                 const isAnswered = Boolean(answers[q.questionId]);
                 const isReview = markedReview.includes(q.questionId);
@@ -512,8 +541,11 @@ export function QuizEngine({
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.94 }}
                     type="button"
-                    onClick={() => setCurrentIndex(idx)}
-                    className={`h-10 rounded-lg font-mono text-xs font-bold tabular-nums border transition-colors ${
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setCurrentIndex(idx);
+                    }}
+                    className={`min-h-[44px] rounded-xl font-mono text-sm font-bold tabular-nums border transition-colors touch-manipulation ${
                       isActive
                         ? 'border-[#101014] dark:border-white ring-2 ring-[#DC2626]'
                         : 'border-slate-200 dark:border-zinc-700'

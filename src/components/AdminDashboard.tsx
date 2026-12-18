@@ -12,6 +12,7 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  FileUp,
   GraduationCap,
   LayoutDashboard,
   Lock,
@@ -39,6 +40,7 @@ import { CertificateRecord, LeaderboardEntry, PublicSettings, WorkshopEvent } fr
 import { apiRequest, downloadAuthenticatedFile } from '../utils/api';
 import { buildPublicAppUrl } from '../utils/routing';
 import { generateAdminSummaryPdf } from '../utils/certificatePdf';
+import { parseQuestionsCsv } from '../../server/csvQuestionParser';
 import { DEFAULT_DIRECTOR_PHOTO_URL, DEFAULT_LOGO_URL, DEFAULT_SIGNATURE_URL } from '../i18n';
 import { BrandLogo } from './BrandLogo';
 import { AdminAnalyticsCharts, AnalyticsChartsPayload } from './AdminAnalyticsCharts';
@@ -150,6 +152,9 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
   const [newQ, setNewQ] = useState(emptyQuestionForm);
   const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
   const [csvImportText, setCsvImportText] = useState('');
+  const [csvAssignToEvent, setCsvAssignToEvent] = useState(true);
+  const [bulkIssueMode, setBulkIssueMode] = useState<'SUBMITTED' | 'ALL_REGISTERED'>('SUBMITTED');
+  const [bulkIssuing, setBulkIssuing] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogConfig | null>(null);
   const [editingEvent, setEditingEvent] = useState<WorkshopEvent | null>(null);
   const [studentModal, setStudentModal] = useState<{ mode: 'create' | 'edit'; student: Record<string, unknown> | null } | null>(null);
@@ -198,7 +203,8 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
     }
   };
 
-  const loadCoreData = useCallback(async () => {
+  const loadCoreData = useCallback(async (silentArg: unknown = false) => {
+    const silent = silentArg === true;
     if (!adminToken) return;
     try {
       const [ov, evRes, setRes] = await Promise.all([
@@ -208,14 +214,20 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
       ]);
       setOverview(ov);
       setEvents(evRes.events);
-      setSettingsForm(setRes.settings);
+      if (!silent) {
+        setSettingsForm(setRes.settings);
+      } else {
+        setSettingsForm((prev) => prev || setRes.settings);
+      }
       if (evRes.events.length === 0) {
         setSelectedEventId('');
       } else if (!evRes.events.some((e) => e.event_id === selectedEventId)) {
         setSelectedEventId(evRes.events[0].event_id);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load admin overview.');
+      if (!silent) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to load admin overview.');
+      }
     }
   }, [adminToken, selectedEventId]);
 
@@ -224,7 +236,8 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
   }, [loadCoreData]);
 
   // Load tab-specific data
-  const loadTabData = useCallback(async () => {
+  const loadTabData = useCallback(async (silentArg: unknown = false) => {
+    const silent = silentArg === true;
     if (!adminToken) return;
     try {
       if (tab === 'students') {
@@ -272,13 +285,41 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
         setGasDocs(docs);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to fetch section data.');
+      if (!silent) {
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to fetch section data.');
+      }
     }
   }, [adminToken, tab, selectedEventId, studentSearch, qCategoryFilter, gasDocs]);
 
   useEffect(() => {
     loadTabData();
   }, [loadTabData]);
+
+  // Auto-refresh Admin Dashboard live stats, counts, registrations & results every 8s
+  useEffect(() => {
+    if (!adminToken) return;
+    if (tab === 'settings' || tab === 'reports') return;
+    if (editingEvent || studentModal || certModal || leadModal || qrModal || confirmDialog) return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadCoreData(true);
+        loadTabData(true);
+      }
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [
+    adminToken,
+    tab,
+    editingEvent,
+    studentModal,
+    certModal,
+    leadModal,
+    qrModal,
+    confirmDialog,
+    loadCoreData,
+    loadTabData,
+  ]);
 
   // Auth Gate Screen
   if (!adminToken) {
@@ -424,7 +465,7 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
   };
 
   const openQrForEvent = async (evId: string) => {
-    const url = buildPublicAppUrl(`/event/${encodeURIComponent(evId)}`);
+    const url = buildPublicAppUrl(`/event/${encodeURIComponent(evId)}`, settingsForm?.gasWebhookUrl);
     const png = await QRCode.toDataURL(url, { width: 512, margin: 2 });
     setQrModal({ eventId: evId, url, png });
   };
@@ -749,18 +790,73 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
     });
   };
 
+  const handleCsvFileSelect = (file: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '');
+      setCsvImportText(content);
+      const parsed = parseQuestionsCsv(content);
+      flash(`Loaded ${file.name}: ${parsed.rows.length} valid question(s) ready to import.`);
+    };
+    reader.readAsText(file, 'UTF-8');
+  };
+
   const handleBulkCsv = async () => {
     try {
-      const res = await apiRequest<{ imported: number }>('/api/admin/questions/bulk-csv', {
-        method: 'POST',
-        token: adminToken,
-        body: { csvText: csvImportText },
-      });
+      const res = await apiRequest<{ imported: number; skipped?: number; assignedCount?: number }>(
+        '/api/admin/questions/bulk-csv',
+        {
+          method: 'POST',
+          token: adminToken,
+          body: {
+            csvText: csvImportText,
+            eventId: selectedEventId,
+            assignToEvent: csvAssignToEvent,
+          },
+        }
+      );
       setCsvImportText('');
       await loadTabData();
-      flash(`Successfully imported ${res.imported} questions from CSV.`);
+      await loadCoreData();
+      const assignNote =
+        res.assignedCount && selectedEventId ? ` and assigned to ${selectedEventId}` : '';
+      flash(`Successfully imported ${res.imported} questions from CSV${assignNote}.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Bulk CSV import failed.');
+    }
+  };
+
+  const handleBulkIssueCertificates = async () => {
+    if (!selectedEventId || bulkIssuing) return;
+    setBulkIssuing(true);
+    try {
+      const res = await apiRequest<{
+        issuedCount: number;
+        skippedCount: number;
+        totalParticipants: number;
+      }>('/api/admin/certificates/bulk-issue', {
+        method: 'POST',
+        token: adminToken,
+        body: { eventId: selectedEventId, mode: bulkIssueMode },
+      });
+      await loadTabData();
+      await loadCoreData();
+      if (res.issuedCount === 0) {
+        flash(
+          res.totalParticipants === 0
+            ? `No ${bulkIssueMode === 'ALL_REGISTERED' ? 'registered students' : 'quiz submissions'} found for ${selectedEventId} yet.`
+            : `All ${res.totalParticipants} eligible participant(s) already have their certificates issued.`
+        );
+      } else {
+        flash(
+          `One-click issued ${res.issuedCount} new certificate(s) across ${res.totalParticipants} participant(s) in ${selectedEventId}.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Bulk certificate issue failed.');
+    } finally {
+      setBulkIssuing(false);
     }
   };
 
@@ -1176,7 +1272,9 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                       </button>
                       <button
                         onClick={() => {
-                          navigator.clipboard?.writeText(buildPublicAppUrl(`/event/${encodeURIComponent(ev.event_id)}`));
+                          navigator.clipboard?.writeText(
+                            buildPublicAppUrl(`/event/${encodeURIComponent(ev.event_id)}`, settingsForm?.gasWebhookUrl)
+                          );
                           flash(`Registration link copied for ${ev.event_id}.`);
                         }}
                         className="px-3 py-2 border border-slate-300 dark:border-zinc-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5"
@@ -1395,27 +1493,66 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
 
                 {/* Bulk CSV Import */}
                 <div className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-5 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-sm font-bold">Bulk Import Questions (CSV)</h2>
-                    <button
-                      onClick={() => downloadAuthenticatedFile('/api/admin/export/questions', adminToken, 'MECI_QuestionBank_100.csv')}
-                      className="text-xs font-semibold text-[#DC2626] hover:underline"
-                    >
-                      Download 100-Question CSV Template
-                    </button>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-zinc-700 hover:border-[#DC2626] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+                        <FileUp className="w-3.5 h-3.5 text-[#DC2626]" />
+                        <span>Upload .CSV File</span>
+                        <input
+                          type="file"
+                          accept=".csv,text/csv"
+                          onChange={(e) => {
+                            handleCsvFileSelect(e.target.files?.[0] || null);
+                            e.currentTarget.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => downloadAuthenticatedFile('/api/admin/export/questions', adminToken, 'MECI_QuestionBank_100.csv')}
+                        className="text-xs font-semibold text-[#DC2626] hover:underline"
+                      >
+                        Download CSV Template
+                      </button>
+                    </div>
                   </div>
+                  <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    Upload any `.csv` file or paste CSV rows below. Supports both the 17-column bilingual template and simple Excel sheets (`Category, Question, OptionA, OptionB, OptionC, OptionD, CorrectOption`).
+                  </p>
                   <textarea
                     rows={6}
                     value={csvImportText}
                     onChange={(e) => setCsvImportText(e.target.value)}
-                    placeholder="Paste CSV rows matching: QuestionID,Category,QuestionEnglish,QuestionHindi,OptionAEnglish,OptionAHindi,OptionBEnglish,OptionBHindi,OptionCEnglish,OptionCHindi,OptionDEnglish,OptionDHindi,CorrectOption,ExplanationEnglish,ExplanationHindi,Difficulty,Marks"
+                    placeholder="QuestionID,Category,QuestionEnglish,QuestionHindi,OptionAEnglish,OptionAHindi,OptionBEnglish,OptionBHindi,OptionCEnglish,OptionCHindi,OptionDEnglish,OptionDHindi,CorrectOption,ExplanationEnglish,ExplanationHindi,Difficulty,Marks"
                     className="w-full p-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014] font-mono text-[11px]"
                   />
+                  {csvImportText.trim() && (() => {
+                    const preview = parseQuestionsCsv(csvImportText);
+                    return (
+                      <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                        Ready to import: <strong>{preview.rows.length}</strong> valid question(s)
+                        {preview.skipped > 0 ? ` (${preview.skipped} row(s) skipped)` : ''}
+                      </p>
+                    );
+                  })()}
+                  {selectedEventId && (
+                    <label className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={csvAssignToEvent}
+                        onChange={(e) => setCsvAssignToEvent(e.target.checked)}
+                        className="accent-[#DC2626]"
+                      />
+                      <span>Automatically assign imported questions to active event ({selectedEventId})</span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     disabled={!csvImportText.trim()}
                     onClick={handleBulkCsv}
-                    className="px-4 py-2 bg-[#101014] dark:bg-white text-white dark:text-[#101014] disabled:opacity-40 text-xs font-bold rounded-lg inline-flex items-center gap-1.5"
+                    className="px-4 py-2.5 bg-[#101014] dark:bg-white text-white dark:text-[#101014] disabled:opacity-40 text-xs font-bold rounded-lg inline-flex items-center gap-1.5 min-h-[40px]"
                   >
                     <Upload className="w-3.5 h-3.5" /> Import CSV Questions
                   </button>
@@ -1902,14 +2039,40 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
           {tab === 'certificates' && (
             <div className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-sm font-bold">Issued Certificates ({certificates.length})</h2>
-                <button
-                  disabled={!selectedEventId}
-                  onClick={() => setCertModal({ mode: 'create', certificate: null })}
-                  className="px-4 py-2 bg-[#DC2626] hover:bg-red-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Issue Certificate
-                </button>
+                <div>
+                  <h2 className="text-sm font-bold">Issued Certificates ({certificates.length})</h2>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">
+                    One-click issue automatically awards Participation, Excellence, and Top-3 Achievement certificates without duplicates.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={bulkIssueMode}
+                    onChange={(e) =>
+                      setBulkIssueMode(e.target.value === 'ALL_REGISTERED' ? 'ALL_REGISTERED' : 'SUBMITTED')
+                    }
+                    className="h-9 px-2.5 rounded-lg border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-[#101014] text-xs font-medium"
+                  >
+                    <option value="SUBMITTED">Quiz Submitted Only</option>
+                    <option value="ALL_REGISTERED">All Registered Students</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!selectedEventId || bulkIssuing}
+                    onClick={handleBulkIssueCertificates}
+                    className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 min-h-[36px] whitespace-nowrap"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    <span>{bulkIssuing ? 'Issuing All...' : 'One-Click Issue All'}</span>
+                  </button>
+                  <button
+                    disabled={!selectedEventId}
+                    onClick={() => setCertModal({ mode: 'create', certificate: null })}
+                    className="px-4 py-2 bg-[#DC2626] hover:bg-red-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-40 min-h-[36px] whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Issue Single
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
@@ -1947,7 +2110,10 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
                           <button
                             onClick={() => {
                               navigator.clipboard?.writeText(
-                                buildPublicAppUrl(`/verify?token=${encodeURIComponent(c.verification_token)}`)
+                                buildPublicAppUrl(
+                                  `/verify?token=${encodeURIComponent(c.verification_token)}`,
+                                  settingsForm?.gasWebhookUrl
+                                )
                               );
                               flash(`Verification URL copied for ${c.certificate_id}.`);
                             }}
