@@ -1544,18 +1544,149 @@ export async function handleStaticApiRequest<T>(
       const totalSubs = store.submissions.length;
       const avgScore =
         totalSubs > 0
-          ? Number((store.submissions.reduce((a, b) => a + b.percentage, 0) / totalSubs).toFixed(1))
+          ? Math.round((store.submissions.reduce((a, b) => a + Number(b.percentage || 0), 0) / totalSubs) * 10) / 10
           : 0;
-      const highestScore = totalSubs > 0 ? Math.max(...store.submissions.map((s) => s.percentage)) : 0;
-      const interestedLeads = store.leads.length;
+      const highestScore =
+        totalSubs > 0
+          ? Math.round(Math.max(...store.submissions.map((s) => Number(s.percentage || 0))) * 10) / 10
+          : 0;
+      const certDownloads = store.certificates.reduce(
+        (sum, c) => sum + Number((c as unknown as { download_request_count?: number }).download_request_count || 0),
+        0
+      );
+      const demoBookings = store.leads.filter((l) => Boolean(l.demo_class_date && l.demo_class_date.trim())).length;
+      const admissionConversions = store.leads.filter(
+        (l) => String(l.lead_status || '').toUpperCase() === 'CONVERTED'
+      ).length;
+
+      // 1. Event-wise participation
+      const eventParticipation = store.events.map((e) => ({
+        event_id: e.event_id,
+        event_name: e.event_name || e.event_id,
+        institution_name: e.institution_name || 'MECI Workshop',
+        students: store.students.filter((s) => s.event_id === e.event_id).length,
+        submissions: store.submissions.filter((q) => q.event_id === e.event_id).length,
+      }));
+
+      // 2. Course interest breakdown
+      const courseMap = new Map<string, number>();
+      store.students.forEach((s) => {
+        const key = (s.interested_course || 'Not Decided').trim() || 'Not Decided';
+        courseMap.set(key, (courseMap.get(key) || 0) + 1);
+      });
+      const courseInterest = Array.from(courseMap.entries())
+        .map(([course, count]) => ({ course, count }))
+        .sort((a, b) => b.count - a.count);
+
+      // 3. Score bands
+      const scoreBands = {
+        band90: 0,
+        band75: 0,
+        band60: 0,
+        band40: 0,
+        bandBelow40: 0,
+      };
+      store.submissions.forEach((s) => {
+        const pct = Number(s.percentage || 0);
+        if (pct >= 90) scoreBands.band90++;
+        else if (pct >= 75) scoreBands.band75++;
+        else if (pct >= 60) scoreBands.band60++;
+        else if (pct >= 40) scoreBands.band40++;
+        else scoreBands.bandBelow40++;
+      });
+
+      // 4. Daily registration trends (up to 14 days ascending)
+      const dayMap = new Map<string, number>();
+      store.students.forEach((s) => {
+        const day = String(s.registration_time || '').trim().slice(0, 10);
+        if (!day) return;
+        dayMap.set(day, (dayMap.get(day) || 0) + 1);
+      });
+      const registrationTrends = Array.from(dayMap.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .slice(-14)
+        .map(([day, count]) => ({ day, count }));
+
+      // 5. Institution-wise performance
+      const instMap = new Map<string, { sumPct: number; submissions: number }>();
+      store.events.forEach((ev) => {
+        const inst = (ev.institution_name || 'MECI Workshop').trim() || 'MECI Workshop';
+        if (!instMap.has(inst)) instMap.set(inst, { sumPct: 0, submissions: 0 });
+        const bucket = instMap.get(inst)!;
+        store.submissions
+          .filter((q) => q.event_id === ev.event_id)
+          .forEach((q) => {
+            bucket.sumPct += Number(q.percentage || 0);
+            bucket.submissions += 1;
+          });
+      });
+      const institutionPerformance = Array.from(instMap.entries()).map(([institution, agg]) => ({
+        institution,
+        avgPercentage: agg.submissions > 0 ? Math.round((agg.sumPct / agg.submissions) * 10) / 10 : 0,
+        submissions: agg.submissions,
+      }));
+
+      // 6. Lead statuses
+      const leadMap = new Map<string, number>();
+      store.leads.forEach((l) => {
+        const st = (l.lead_status || 'NEW').trim() || 'NEW';
+        leadMap.set(st, (leadMap.get(st) || 0) + 1);
+      });
+      const leadStatuses = Array.from(leadMap.entries()).map(([status, count]) => ({ status, count }));
+
+      // Recent activity logs derived from real store activity
+      const recentLogs = [
+        ...store.submissions.slice(-10).map((s) => ({
+          log_id: `SUB-${s.submission_id}`,
+          event_id: s.event_id,
+          action: 'QUIZ_SUBMITTED',
+          actor_id: s.student_id,
+          timestamp: s.submission_time || '',
+          details: `Score ${s.obtained_marks}/${s.total_marks} (${s.percentage}%)`,
+        })),
+        ...store.students.slice(-10).map((s) => ({
+          log_id: `REG-${s.student_id}`,
+          event_id: s.event_id,
+          action: 'STUDENT_REGISTERED',
+          actor_id: s.student_id,
+          timestamp: s.registration_time || '',
+          details: `${s.full_name} (${s.course || 'Workshop'})`,
+        })),
+        ...store.events.slice(0, 5).map((e) => ({
+          log_id: `EVT-${e.event_id}`,
+          event_id: e.event_id,
+          action: 'EVENT_CREATED',
+          actor_id: 'ADMIN',
+          timestamp: e.created_at || e.event_date || '',
+          details: `${e.event_name} — ${e.institution_name}`,
+        })),
+      ]
+        .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)))
+        .slice(0, 20);
+
       return {
-        totalEvents: store.events.length,
-        totalStudents: store.students.length,
-        totalSubmissions: totalSubs,
-        averagePercentage: avgScore,
-        highestPercentage: highestScore,
-        totalCertificates: store.certificates.length,
-        totalLeads: interestedLeads,
+        kpis: {
+          totalEvents: store.events.length,
+          totalStudents: store.students.length,
+          activeParticipants: Object.keys(store.studentSessions || {}).length,
+          quizSubmissions: totalSubs,
+          certificatesIssued: store.certificates.length,
+          certDownloads,
+          averageScore: avgScore,
+          highestScore,
+          admissionEnquiries: store.leads.length,
+          demoBookings,
+          admissionConversions,
+        },
+        charts: {
+          eventParticipation,
+          courseInterest,
+          scoreBands,
+          registrationTrends,
+          institutionPerformance,
+          leadStatuses,
+        },
+        recentLogs,
       } as T;
     }
 

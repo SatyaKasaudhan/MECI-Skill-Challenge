@@ -2074,7 +2074,24 @@ export function AdminDashboard({ adminToken, setAdminToken, onNavigate }: AdminD
           )}
 
           {/* 11. ANALYTICS (All 6 Chart.js Charts) */}
-          {tab === 'analytics' && overview && <AdminAnalyticsCharts charts={overview.charts} />}
+          {tab === 'analytics' && (
+            overview ? (
+              <AdminAnalyticsCharts charts={overview.charts} />
+            ) : (
+              <div className="bg-white dark:bg-[#18181E] border border-slate-200 dark:border-zinc-800 rounded-xl p-8 text-center space-y-3">
+                <p className="text-sm font-semibold text-slate-600 dark:text-zinc-300">
+                  Loading live analytics charts...
+                </p>
+                <button
+                  type="button"
+                  onClick={loadCoreData}
+                  className="px-4 py-2 rounded-lg bg-[#DC2626] hover:bg-red-700 text-white text-xs font-semibold"
+                >
+                  Refresh Analytics
+                </button>
+              </div>
+            )
+          )}
 
           {/* 12. GOOGLE SHEETS CONNECTION & CSV EXPORTS */}
           {tab === 'reports' && (
